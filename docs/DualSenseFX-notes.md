@@ -201,6 +201,18 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Still to test on hardware:** a release build in game, Bluetooth (lightbar/triggers/rumble should work; no haptics, no speaker), unplug/replug mid-game.
 - **Running without sudo** (fixed): (1) GLFW 3.4 chose Wayland and the X11 keyboard code crashed; now `main()` asks GLFW for X11 (XWayland). (2) Haptics and speaker had only ever worked *because* of sudo: as root SDL couldn't reach PipeWire (no `XDG_RUNTIME_DIR`) and fell back to ALSA, which sees the pad's 4 channels. As a normal user SDL used PipeWire, which only offers stereo or nothing, so the module fell back to HID rumble. On Linux the pad audio now always asks SDL for the **ALSA** driver (`REVC_DUALSENSE_AUDIO_DRIVER` overrides, `SDL_AUDIO_DRIVER` in the environment wins). Only this stream changes; the game's OpenAL output still goes through PipeWire. Keep the pad's PipeWire profile on "off" so PipeWire never holds the device (otherwise opening it can fail with "busy").
 
+## Phase 6: rebased onto upstream miami (10 Dec 2026)
+
+- **Branch `dualsense-rebased`:** the `dualsense-clean` commits replayed onto upstream `a26fff4a` ("SDL2: drain event queue every frame…", 2 Oct 2026), 15 upstream commits newer than the old base. The librw commit dropped out (upstream already had it).
+- **Conflicts:** only two. `premake5.lua` (upstream dropped `sndfile` from the Linux links; our `dl` filter kept) and `oal/stream.h` (upstream's `crossplatform.h` include plus our `<atomic>`). Everything else merged automatically and was reviewed by hand.
+- **Builds checked:** debug and release all on, `DUALSENSE_FX` off, everything off. The preprocessed comparison against `a26fff4a` with everything off shows the same short list as in Phase 5 (plus the Wayland fix, which is active on purpose).
+- **Use the bundled `./premake5Linux`:** upstream upgraded the bundled premake binaries (5.0.0-beta8), and the new `premake5.lua` needs it. An older `premake5` binary in the repo root may not understand it.
+- **Upstream changes that matter later:**
+  - `GTA_MOBILE` is now defined for all platforms. In this codebase it only enables some mobile script opcodes; harmless for us.
+  - **Windows (Phase 7):** `CPad::AffectFromXinput` now applies its own per-axis stick deadzone (`ControlsManager.m_lStickDeadzone`/`m_rStickDeadzone`, 0.3) and sensitivity. On XInput builds that stacks with `PAD_TUNING`'s radial deadzone and response curve, so it needs checking there. The GLFW path is unaffected.
+  - **macOS (Phase 8):** upstream has first-class macOS support. `reVC.ini` lives in the user files folder (`GetMacOSUserFilesFolder()`), which our settings use through the same `ini` object.
+  - `LIBRW_SDL2` builds (Android, Switch, optional elsewhere) link SDL2 directly. Our module would then `dlopen` a second SDL (SDL3) into the same process. To check before anyone builds DualSenseFX with `LIBRW_SDL2`: possibly reuse the linked SDL2 instead.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.
