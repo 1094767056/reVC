@@ -1253,12 +1253,14 @@ void CStream::SetPadPhone(bool phone, bool ringing)
 		m_bPadRouted = false;
 	}
 	m_bPadPhone = phone;
+#ifdef DUALSENSE_FX
 	if (phone && DualSenseFX::SpeakerAvailable()) {
 		m_nPadGen = DualSenseFX::SpeakerBegin(this);
 		m_bPadRouted = true;
 		if (ringing)
 			DualSenseFX::SpeakerMarkRinging(this);   // the actuators buzz along with the ringtone
 	}
+#endif
 	if (wasRouted || m_bPadRouted)
 		SetVolume(m_nVolume);   // mutes or restores the OpenAL sources
 }

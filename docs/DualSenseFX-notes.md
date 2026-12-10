@@ -44,7 +44,15 @@ cd build && make config=debug_linux-amd64-librw_gl3_glfw-oal
 | `src/weapons/WeaponEffects.cpp` | Coral and violet lock-on marker (`VICE_TARGET_COLOURS`) |
 | `gamefiles/models/ps5btns.txd` | DualSense button icons, generated from `ps3btns.txd` (monochrome face buttons, Create/Options glyphs) |
 
-The `config.h` defines are `PAD_TUNING`, `MODERN_GAMEPAD_LAYOUT`, `RIGHT_STICK_SNIPER_AIM`, `VICE_TARGET_COLOURS`, `TRIANGLE_AND_CIRCLE_BACK_BUTTON` and `CONTROLLER_TYPE_SETTING`.
+The `config.h` defines are `DUALSENSE_FX` (the controller effects: lightbar, triggers, rumble, haptics, speaker), `PAD_TUNING`, `MODERN_GAMEPAD_LAYOUT`, `RIGHT_STICK_SNIPER_AIM`, `VICE_TARGET_COLOURS`, `TRIANGLE_AND_CIRCLE_BACK_BUTTON` and `CONTROLLER_TYPE_SETTING`.
+
+**Switching things off:**
+- **`DUALSENSE_FX` off:** every `DualSenseGame_*` hook is an empty inline function (`DualSenseGame.h`), `DualSenseGame.cpp` compiles to nothing, phone routing never turns on (`CStream::SetPadPhone`), and `glfw.cpp` uses the stock trigger threshold. The pad features (`PAD_TUNING` etc.) still work, on any controller.
+- **Everything off** (`DUALSENSE_FX`, `PAD_TUNING`, `MODERN_GAMEPAD_LAYOUT`, `RIGHT_STICK_SNIPER_AIM`, `VICE_TARGET_COLOURS`, and `TRIANGLE_BACK_BUTTON` instead of `TRIANGLE_AND_CIRCLE_BACK_BUTTON`): checked by preprocessing every changed `.cpp` against stock `7ca74c16`. Only these are left:
+  - dead code: the speaker routing in `stream.cpp`, and pad input in `debugmenu.cpp`, which needs `PAD_TUNING`
+  - two harmless fixes: `Text.cpp` English fallbacks for missing GXT keys, and the debug menu giving camera control back when it closes (stock left `DisablePlayerControls` set)
+  - equivalent rewrites: `CPad::GetSprint`, `RotatePlayerToTrackTarget`, and formatting
+- The core module (`DualSenseFX.cpp`, `DualSenseAudio.cpp`) is always compiled but inert unless called, and premake still links `dl`.
 
 ## What it does
 
@@ -177,6 +185,20 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 
 - **Engine buzz strength 20 % feels right** (felt, doesn't numb the hands). That's now the default.
 - **ALSA "underrun occurred" spam while sitting in a car:** the 256-frame device buffer (~5 ms) was too small for direct ALSA once the engine layer kept the stream busy. Now 512 frames (~11 ms); `REVC_DUALSENSE_AUDIO_FRAMES=<64..8192>` overrides, and the "using …" log line shows the value. The mixer costs about 1 % of a core (about 2 % at -O0), so it was buffering, not CPU. Decaying mixer states are snapped to 0 below 1e-6, to stay out of denormal floats.
+
+## Phase 5: cleanup (10 Dec 2026)
+
+- **History rebuilt** on upstream `7ca74c16` as branch `dualsense-clean`. Each commit builds on its own; checked with a full Linux build in the assistant's workspace:
+  1. `vendor: move librw to the commit upstream uses (f0cd0640)`
+  2. `DualSenseFX: core effects module`
+  3. `DualSenseFX: game glue and hooks`
+  4. `Pad controls: modern layout, stick tuning, lock-on, auto-follow camera` (behind defines, enabled in 5)
+  5. `DualSense controller type: PS5 button icons and prompts; enable features`
+  6. `docs: DualSenseFX handoff notes`
+  7. `Add DUALSENSE_FX master switch`
+- **Fire truck TODO comments** (`World.cpp`, `Automobile.cpp`, committed by accident with the L2 camera fix) moved to branch `firetruck-notes`.
+- **Builds checked:** all on (debug + release), `DUALSENSE_FX` off, everything off. The debug menu is still there in release builds (only removed with `MASTER`).
+- **Still to test on hardware:** a release build in game, Bluetooth (lightbar/triggers/rumble should work; no haptics, no speaker), unplug/replug mid-game.
 
 ## Phase 4 plan (agreed)
 

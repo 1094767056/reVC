@@ -1,5 +1,7 @@
 #include "common.h"
 
+#ifdef DUALSENSE_FX
+
 #include "DualSenseGame.h"
 #include "DualSenseFX.h"
 
@@ -712,3 +714,5 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddCmd("DualSense", "Print status", DSStatus);
 #endif
 }
+
+#endif // DUALSENSE_FX

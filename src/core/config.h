@@ -359,6 +359,7 @@ enum Config {
 #define WALLCLIMB_CHEAT
 #define REGISTER_START_BUTTON
 #define BIND_VEHICLE_FIREWEAPON // Adds ability to rebind fire key for 'in vehicle' controls
+#define DUALSENSE_FX // PS5 DualSense: lightbar, adaptive triggers, rumble, HD haptics + speaker over USB (docs/DualSenseFX-notes.md)
 #define VICE_TARGET_COLOURS // lock-on marker in coral + violet instead of pink + blue
 #define PAD_TUNING // right stick radial deadzone + response curve, look/aim sensitivity, L3/toggle sprint, pad auto-aim
 #define RIGHT_STICK_SNIPER_AIM // sniper/rocket/M4/Ruger/camera first-person aim follows the right stick (left still works)

@@ -310,7 +310,8 @@ MenuEntry scrollUpEntry("SCROLLUP"), scrollDownEntry("SCROLLDOWN");	// dummies
 	        (KEYJUSTDOWN(rsLCTRL) || KEYJUSTDOWN(rsRCTRL)) && KEYDOWN((RsKeyCodes)key))
 #define CTRLDOWN(key) ((KEYDOWN(rsLCTRL) || KEYDOWN(rsRCTRL)) && KEYDOWN((RsKeyCodes)key))
 
-// Gamepad control of the debug menu (GLFW gamepad button indices)
+// Gamepad control of the debug menu (GLFW gamepad button indices). Part of PAD_TUNING:
+// without it the pad helpers below report nothing and the menu is keyboard/mouse only.
 enum {
 	PADBTN_CROSS = 0, PADBTN_CIRCLE = 1, PADBTN_L1 = 4, PADBTN_R1 = 5, PADBTN_PS = 8,
 	PADBTN_DPAD_UP = 11, PADBTN_DPAD_RIGHT = 12, PADBTN_DPAD_DOWN = 13, PADBTN_DPAD_LEFT = 14,
@@ -318,7 +319,7 @@ enum {
 static bool
 PadDown(int b)
 {
-#ifdef RW_GL3
+#if defined(RW_GL3) && defined(PAD_TUNING)
 	return ControlsManager.m_NewState.isGamepad && ControlsManager.m_NewState.mappedButtons[b];
 #else
 	return false;
@@ -327,7 +328,7 @@ PadDown(int b)
 static bool
 PadJustDown(int b)
 {
-#ifdef RW_GL3
+#if defined(RW_GL3) && defined(PAD_TUNING)
 	return PadDown(b) && !ControlsManager.m_OldState.mappedButtons[b];
 #else
 	return false;

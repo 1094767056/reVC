@@ -2571,10 +2571,14 @@ void CapturePad(RwInt32 padID)
 		// otherwise if this axis is present, -1 = released, 1 = pressed
 		// DualSenseFX can move the press point deeper (default 10% of travel, i.e. -0.8) so a
 		// "weapon" adaptive trigger fires at its click. Small hysteresis when moved.
+#ifdef DUALSENSE_FX
 		float ltOn = DualSenseFX::GetTriggerPressPoint(0) * 2.0f - 1.0f;
 		float rtOn = DualSenseFX::GetTriggerPressPoint(1) * 2.0f - 1.0f;
 		if (ltOn > -0.79f && ControlsManager.m_NewState.mappedButtons[15]) ltOn -= 0.1f;
 		if (rtOn > -0.79f && ControlsManager.m_NewState.mappedButtons[16]) rtOn -= 0.1f;
+#else
+		const float ltOn = -0.8f, rtOn = -0.8f;
+#endif
 
 #ifdef PAD_TUNING
 		if (lt != 0.0f) CPad::fTriggerDepth[0] = (lt + 1.0f) * 0.5f;
