@@ -570,6 +570,9 @@ WarnStereo(const char *name, int channels)
 	else
 		DALOG("haptics: SDL opens the device directly. Try SDL_AUDIO_DRIVER=pipewire (or pulseaudio) so the "
 		      "card profile applies, or close whatever else holds the device.");
+#elif defined(_WIN32)
+	DALOG("haptics: set the controller's speaker to 4 channels: Control Panel -> Sound -> Playback -> "
+	      "\"Speakers (... Wireless Controller)\" -> Configure -> Quadraphonic (and Advanced -> 48000 Hz).");
 #endif
 }
 

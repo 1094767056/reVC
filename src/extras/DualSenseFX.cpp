@@ -828,6 +828,9 @@ SendRaw(const DS5Effects &fx)
 #if defined(__linux__)
 		DSLOG("On Linux this usually means no read/write access to /dev/hidraw* for the DualSense. "
 		      "Install a udev rule (see DualSenseFX notes), replug the pad, and close Steam if it holds the device.");
+#elif defined(_WIN32)
+		DSLOG("On Windows this usually means another program holds the DualSense exclusively "
+		      "(DS4Windows/HidHide, or Steam Input). Close it or turn its PlayStation support off, then replug the pad.");
 #endif
 		DSLOG("effects disabled until the controller is reconnected");
 	}
