@@ -1448,7 +1448,12 @@ CPed::CalculateNewVelocity(void)
 	}
 
 	if ((!TheCamera.Cams[TheCamera.ActiveCam].GetWeaponFirstPersonOn() && !TheCamera.Cams[0].Using3rdPersonMouseCam())
-		|| FindPlayerPed() != this || !CanStrafeOrMouseControl()) {
+		|| FindPlayerPed() != this || !CanStrafeOrMouseControl()
+#ifdef PAD_TUNING
+		// pad turn-to-run: Tommy already faces where he runs, don't strafe on top of that
+		|| (!TheCamera.Cams[TheCamera.ActiveCam].GetWeaponFirstPersonOn() && CPlayerPed::UsePadTurnToRun(CPad::GetPad(0)))
+#endif
+		) {
 
 		if (FindPlayerPed() == this)
 			FindPlayerPed()->m_fWalkAngle = 0.0f;

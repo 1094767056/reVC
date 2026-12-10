@@ -480,6 +480,63 @@ void CControllerConfigManager::InitDefaultControlConfigJoyPad(uint32 buttons)
 		/*******************************************************************************************/
 		}
 	}
+#if defined RW_GL3 && defined MODERN_GAMEPAD_LAYOUT
+	else
+	{
+		// Modern layout. Button ids come from MapIdToButtonId():
+		// 1 Circle/B, 2 Cross/A, 3 Square/X, 4 Triangle/Y, 5 L2/LT, 6 R2/RT, 7 L1/LB, 8 R1/RB,
+		// 9 Share/Back, 10 L3, 11 R3, 12 Options/Start, 13-16 D-pad up/right/down/left
+		switch (btn)
+		{
+		IF_BTN_IN_RANGE(16)
+			SetControllerKeyAssociatedWithAction(GO_LEFT,                           16, JOYSTICK);
+		IF_BTN_IN_RANGE(15)
+			SetControllerKeyAssociatedWithAction(GO_BACK,                           15, JOYSTICK);
+		IF_BTN_IN_RANGE(14)
+			SetControllerKeyAssociatedWithAction(GO_RIGHT,                          14, JOYSTICK);
+		IF_BTN_IN_RANGE(13)
+			SetControllerKeyAssociatedWithAction(GO_FORWARD,                        13, JOYSTICK);
+		IF_BTN_IN_RANGE(12)
+		IF_BTN_IN_RANGE(11)
+			SetControllerKeyAssociatedWithAction(PED_LOOKBEHIND,                    11, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(TOGGLE_SUBMISSIONS,                11, JOYSTICK);
+		IF_BTN_IN_RANGE(10)
+			SetControllerKeyAssociatedWithAction(VEHICLE_HORN,                      10, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(PED_DUCK,                          10, JOYSTICK);
+		IF_BTN_IN_RANGE(9)
+			SetControllerKeyAssociatedWithAction(CAMERA_CHANGE_VIEW_ALL_SITUATIONS,  9, JOYSTICK);
+		IF_BTN_IN_RANGE(8) // R1
+			SetControllerKeyAssociatedWithAction(PED_CYCLE_WEAPON_RIGHT,             8, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_LOOKRIGHT,                  8, JOYSTICK);
+		IF_BTN_IN_RANGE(7) // L1
+			SetControllerKeyAssociatedWithAction(PED_CYCLE_WEAPON_LEFT,              7, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_LOOKLEFT,                   7, JOYSTICK);
+		IF_BTN_IN_RANGE(6) // R2
+			SetControllerKeyAssociatedWithAction(PED_FIREWEAPON,                     6, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_ACCELERATE,                 6, JOYSTICK);
+		IF_BTN_IN_RANGE(5) // L2
+			SetControllerKeyAssociatedWithAction(PED_LOCK_TARGET,                    5, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_BRAKE,                      5, JOYSTICK);
+		/*******************************************************************************************/
+		IF_BTN_IN_RANGE(4) // Triangle
+			SetControllerKeyAssociatedWithAction(VEHICLE_ENTER_EXIT,                 4, JOYSTICK);
+		IF_BTN_IN_RANGE(3) // Square
+			SetControllerKeyAssociatedWithAction(PED_JUMPING,                        3, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(PED_SNIPER_ZOOM_IN,                 3, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION,       3, JOYSTICK);
+		IF_BTN_IN_RANGE(2) // Cross
+			SetControllerKeyAssociatedWithAction(PED_SPRINT,                         2, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(PED_SNIPER_ZOOM_OUT,                2, JOYSTICK);
+			SetControllerKeyAssociatedWithAction(VEHICLE_HANDBRAKE,                  2, JOYSTICK);
+		IF_BTN_IN_RANGE(1) // Circle
+			SetControllerKeyAssociatedWithAction(PED_ANSWER_PHONE,                   1, JOYSTICK);
+#ifdef BIND_VEHICLE_FIREWEAPON
+			SetControllerKeyAssociatedWithAction(VEHICLE_FIREWEAPON,                 1, JOYSTICK);
+#endif
+		/*******************************************************************************************/
+		}
+	}
+#else
 	else
 	{
 		switch (btn)
@@ -532,6 +589,7 @@ void CControllerConfigManager::InitDefaultControlConfigJoyPad(uint32 buttons)
 		/*******************************************************************************************/
 		}
 	}
+#endif
 }
 
 void CControllerConfigManager::InitialiseControllerActionNameArray()
@@ -2738,6 +2796,48 @@ const char *NintendoSwitchButtons[][MAX_CONTROLLERACTIONS] =
 #undef CONTROLLER_BUTTONS
 #undef VFB
 
+#if defined(MODERN_GAMEPAD_LAYOUT) && defined(RW_GL3)
+// Name (or button icon) of a pad button id as used by the bindings (MapIdToButtonId):
+// 1 Circle, 2 Cross, 3 Square, 4 Triangle, 5 L2, 6 R2, 7 L1, 8 R1, 9 Select/Create,
+// 10 L3, 11 R3, 12 Start/Options, 13-16 D-pad up/right/down/left. nil if unbound.
+static const char *
+GetPadButtonName(int32 id)
+{
+	if (id < 1 || id > 16)
+		return nil;
+	int type = CMenuManager::CONTROLLER_XBOXONE;
+#ifdef CONTROLLER_TYPE_SETTING
+	type = FrontEndMenuManager.m_PrefsControllerType;
+#endif
+	bool dualsense = type == CMenuManager::CONTROLLER_DUALSENSE;
+	bool playstation = dualsense || type == CMenuManager::CONTROLLER_DUALSHOCK2 ||
+	                   type == CMenuManager::CONTROLLER_DUALSHOCK3 || type == CMenuManager::CONTROLLER_DUALSHOCK4;
+	bool nintendo = type == CMenuManager::CONTROLLER_NINTENDO_SWITCH;
+
+	static const char *selectName[] = { "BACK", "SELECT", "CREATE", "-" };
+	static const char *startName[] = { "START", "START", "OPTIONS", "+" };
+	int family = nintendo ? 3 : dualsense ? 2 : playstation ? 1 : 0;
+	if (id == 9) return selectName[family];
+	if (id == 12) return startName[family];
+
+#ifdef BUTTON_ICONS
+	if (CFont::ButtonsSlot != -1) {
+		// the icon sets are drawn per position, so these codes suit every controller type
+		static const char *icons[17] = { nil, "~O~", "~X~", "~Q~", "~T~", "~M~", "~V~", "~K~", "~J~", nil, "~A~", "~C~", nil,
+		                                 "~U~", "~>~", "~D~", "~<~" };
+		return icons[id];
+	}
+#endif
+	static const char *ps[17] = { nil, "CIRCLE", "CROSS", "SQUARE", "TRIANGLE", "L2", "R2", "L1", "R1", nil, "L3", "R3", nil,
+	                              "UP", "RIGHT", "DOWN", "LEFT" };
+	static const char *xbox[17] = { nil, "B", "A", "X", "Y", "LT", "RT", "LB", "RB", nil, "LS", "RS", nil,
+	                                "UP", "RIGHT", "DOWN", "LEFT" };
+	static const char *nsw[17] = { nil, "A", "B", "Y", "X", "ZL", "ZR", "L", "R", nil, "LS", "RS", nil,
+	                               "UP", "RIGHT", "DOWN", "LEFT" };
+	return playstation ? ps[id] : nintendo ? nsw[id] : xbox[id];
+}
+#endif
+
 void CControllerConfigManager::GetWideStringOfCommandKeys(uint16 action, wchar *text, uint16 leight)
 {
 #ifdef DETECT_PAD_INPUT_SWITCH
@@ -2747,12 +2847,13 @@ void CControllerConfigManager::GetWideStringOfCommandKeys(uint16 action, wchar *
 		const char* (*Buttons)[MAX_CONTROLLERACTIONS];
 
 #ifdef BUTTON_ICONS
-	#ifdef GAMEPAD_MENU
+	#ifdef CONTROLLER_TYPE_SETTING
 		switch (FrontEndMenuManager.m_PrefsControllerType)
 		{
 		case CMenuManager::CONTROLLER_DUALSHOCK2:
 		case CMenuManager::CONTROLLER_DUALSHOCK3:
 		case CMenuManager::CONTROLLER_DUALSHOCK4:
+		case CMenuManager::CONTROLLER_DUALSENSE:
 			Buttons = CFont::ButtonsSlot != -1 ? PlayStationButtons : PlayStationButtons_noIcons;
 			break;
 		case CMenuManager::CONTROLLER_NINTENDO_SWITCH:
@@ -2761,7 +2862,7 @@ void CControllerConfigManager::GetWideStringOfCommandKeys(uint16 action, wchar *
 		default:
 	#endif
 			Buttons = CFont::ButtonsSlot != -1 ? XboxButtons : XboxButtons_noIcons;
-	#ifdef GAMEPAD_MENU
+	#ifdef CONTROLLER_TYPE_SETTING
 			break;
 		}
 	#endif
@@ -2771,6 +2872,7 @@ void CControllerConfigManager::GetWideStringOfCommandKeys(uint16 action, wchar *
 		case CMenuManager::CONTROLLER_DUALSHOCK2:
 		case CMenuManager::CONTROLLER_DUALSHOCK3:
 		case CMenuManager::CONTROLLER_DUALSHOCK4:
+		case CMenuManager::CONTROLLER_DUALSENSE:
 			Buttons = PlayStationButtons_noIcons;
 			break;
 		case CMenuManager::CONTROLLER_NINTENDO_SWITCH:
@@ -2782,6 +2884,21 @@ void CControllerConfigManager::GetWideStringOfCommandKeys(uint16 action, wchar *
 		}
 #endif
 
+#if defined(MODERN_GAMEPAD_LAYOUT) && defined(RW_GL3)
+		// The tables above describe the four original layouts, not the current bindings:
+		// name the button that is actually bound to this action.
+		{
+			e_ControllerAction src = (e_ControllerAction)action;
+			if (src == PED_CYCLE_TARGET_LEFT) src = PED_CYCLE_WEAPON_LEFT;   // target switching rides on these buttons
+			else if (src == PED_CYCLE_TARGET_RIGHT) src = PED_CYCLE_WEAPON_RIGHT;
+			const char *name = GetPadButtonName(m_aSettings[src][JOYSTICK].m_Key);
+			if (name) {
+				AsciiToUnicode(name, wstr);
+				CMessages::WideStringCopy(text, wstr, leight);
+				return;
+			}
+		}
+#endif
 		assert(Buttons[CPad::GetPad(0)->Mode][action] != nil); // we cannot use these
 		AsciiToUnicode(Buttons[CPad::GetPad(0)->Mode][action], wstr);
 

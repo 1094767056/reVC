@@ -85,6 +85,174 @@ CMouseControllerState CPad::PCTempMouseControllerState;
 bool CPad::IsAffectedByController = false;
 #endif
 
+#ifdef PAD_TUNING
+int32 CPad::nLookSensitivity = 100;
+int32 CPad::nAimSensitivity = 100;
+int32 CPad::nLookCurve = 15;
+int32 CPad::nRightDeadzone = 12;
+bool CPad::bL3Sprint = true;
+bool CPad::bSprintToggle = false;
+bool CPad::bPadAutoAim = true;
+bool CPad::bSprintLatched = false;
+bool CPad::bAnalogPedals = true;
+bool CPad::bTwoStageThrottle = true;
+bool CPad::bAutoAimSkipCops = true;
+bool CPad::bSirenDoubleClick = true;
+bool CPad::bCamAutoFollow = true;
+int32 CPad::nCamFollowDelay = 1000;
+int32 CPad::nCamFollowSpeed = 100;
+uint32 CPad::nLastLookInputTime = 0;
+float CPad::fPadWalkAmount = 0.0f;
+bool CPad::bPadWalkBackward = false;
+uint32 CPad::nCamFollowActiveTime = 0;
+bool CPad::bCamFollowLog = false;
+
+// Called once per frame before the temp pad states are merged and cleared, so it sees
+// the raw pad sticks and the mouse separately (the keyboard also writes the left stick).
+void
+CPad::UpdateCamFollowInput(void)
+{
+	CPad *pad = GetPad(0);
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	float lx = pad->PCTempJoyState.LeftStickX / 128.0f;
+	float ly = pad->PCTempJoyState.LeftStickY / 128.0f;
+	fPadWalkAmount = Min(1.0f, Sqrt(lx * lx + ly * ly));
+	// stick Y is positive when pulled back; "backward" = within 70 deg of straight back
+	bPadWalkBackward = ly > 0.0f && Abs(lx) < ly * 2.75f;
+	if (pad->PCTempJoyState.RightStickX != 0 || pad->PCTempJoyState.RightStickY != 0 ||
+	    NewMouseControllerState.x != 0.0f || NewMouseControllerState.y != 0.0f)
+		nLastLookInputTime = now;
+}
+
+// Horn button in emergency vehicles, timed in milliseconds (the original counts frames:
+// a "tap" had to be released within 3 frames, ~50 ms at 60 fps, so it rarely worked).
+//  - double-click (second press within 350 ms of a short first click): toggle the siren
+//  - hold (> 150 ms): horn; the clicks of a double-click therefore don't honk
+//  - a single short click: nothing
+bool
+CPad::SirenHornGesture(bool *toggleSiren)
+{
+	static uint32 lastFrame = ~0u;
+	static bool wasDown = false, firstTap = false, suppressHorn = false, horn = false, toggle = false;
+	static uint32 downAt = 0, tapUpAt = 0;
+
+	if (lastFrame != CTimer::GetFrameCounter()) {
+		lastFrame = CTimer::GetFrameCounter();
+		toggle = false;
+		uint32 now = CTimer::GetTimeInMilliseconds();
+		bool down = GetPad(0)->GetHorn();
+		if (down && !wasDown) {
+			downAt = now;
+			if (firstTap && now - tapUpAt < 350) {
+				toggle = true;          // second click: switch the siren
+				firstTap = false;
+				suppressHorn = true;    // no honk if this press is held a bit
+			}
+		}
+		if (!down && wasDown) {
+			if (!suppressHorn && now - downAt < 250) {
+				firstTap = true;        // short first click, wait for a second one
+				tapUpAt = now;
+			} else
+				firstTap = false;
+			suppressHorn = false;
+		}
+		if (firstTap && !down && now - tapUpAt >= 350)
+			firstTap = false;
+		horn = down && !suppressHorn && now - downAt > 150;
+		wasDown = down;
+	}
+	*toggleSiren = toggle;
+	return horn;
+}
+int32 CPad::nLightThrottlePct = 55;
+float CPad::fTriggerDepth[2] = { 0.0f, 0.0f };
+
+// Stick value (-128..128, deadzone already applied by the platform layer) -> look speed.
+// Power curve gives fine control near the centre and full speed at full tilt.
+static float
+PadStickCurve(int16 axis, int32 sensPct, float exponent, float maxOut)
+{
+	float a = Abs((float)axis);
+	if(a < 2.0f) return 0.0f;
+	float n = Min(a / 128.0f, 1.0f);
+	float out = powf(n, exponent) * maxOut * (float)sensPct / 100.0f;
+	return axis < 0 ? -out : out;
+}
+
+// Pad auto-aim: only while the aim button (L2) is held on foot with a pad, switch to the
+// console targeting (lock-on) and its camera. The rest of the time - walking, driving,
+// keyboard+mouse, menus - the player's own PC camera is untouched (and the forced values
+// are never saved to the .ini).
+static bool gPadAimApplied = false;
+static bool gSavedMouse3rd, gSavedFreeCam;
+
+bool
+CPad::IsPadAimModeActive(void)
+{
+	return gPadAimApplied;
+}
+
+bool
+CPad::GetUserCameraMode(bool *mouse3rd, bool *freeCam)
+{
+	if(!gPadAimApplied) return false;
+	*mouse3rd = gSavedMouse3rd;
+	*freeCam = gSavedFreeCam;
+	return true;
+}
+
+void
+CPad::ApplyPadAimMode(void)
+{
+#if defined(PC_PLAYER_CONTROLS) && defined(FREE_CAM) && defined(DETECT_PAD_INPUT_SWITCH)
+	bool &applied = gPadAimApplied;
+	bool &savedMouse3rd = gSavedMouse3rd, &savedFreeCam = gSavedFreeCam;
+	CPed *player = CWorld::Players[CWorld::PlayerInFocus].m_pPed;
+	// PCTempJoyState is this frame's pad input (NewState isn't updated yet); "lock target"
+	// lands on RightShoulder1 whatever button it is bound to
+	bool aimHeld = GetPad(0)->PCTempJoyState.RightShoulder1 != 0;
+	bool want = bPadAutoAim && IsAffectedByController && !FrontEndMenuManager.m_bMenuActive &&
+	            player && !player->InVehicle() && aimHeld;
+	if(want) {
+		if(!applied) {
+			savedMouse3rd = CCamera::m_bUseMouse3rdPerson;
+			savedFreeCam = CCamera::bFreeCam;
+			applied = true;
+		} else if(CCamera::m_bUseMouse3rdPerson || !CCamera::bFreeCam) {
+			// something else changed the setting meanwhile: treat that as the new user setting
+			savedMouse3rd = CCamera::m_bUseMouse3rdPerson;
+			savedFreeCam = CCamera::bFreeCam;
+		}
+		if(CCamera::m_bUseMouse3rdPerson || !CCamera::bFreeCam)
+			TheCamera.Cams[TheCamera.ActiveCam].ResetStatics = true; // switching camera mode: start it fresh
+		CCamera::m_bUseMouse3rdPerson = false;
+		CCamera::bFreeCam = true;
+	} else if(applied) {
+		if(CCamera::m_bUseMouse3rdPerson != savedMouse3rd || CCamera::bFreeCam != savedFreeCam) {
+			CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+			cam.ResetStatics = true;
+			// The console camera leaves Beta as the direction it looks; the PC mouse camera
+			// reads Beta as player->camera. Rebuild it from where the camera actually is,
+			// otherwise it jumps to the other side (and Tommy turns with it).
+			if(player) {
+				CVector d = cam.Source - player->GetPosition();
+				if(d.Magnitude2D() > 0.1f) {
+					// GetATanOfXY returns 0..2PI; the camera wants -PI..PI (a slight
+					// downward pitch would otherwise read as ~350 deg and clamp to "up")
+					cam.Beta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(d.x, d.y));
+					cam.Alpha = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(d.Magnitude2D(), -d.z));
+				}
+			}
+		}
+		CCamera::m_bUseMouse3rdPerson = savedMouse3rd;
+		CCamera::bFreeCam = savedFreeCam;
+		applied = false;
+	}
+#endif
+}
+#endif
+
 _TODO("gbFastTime");
 extern bool gbFastTime;
 
@@ -1016,8 +1184,14 @@ CControllerState CPad::ReconcileTwoControllersInput(CControllerState const &Stat
 
 	ReconState.Clear();
 
+#ifdef PAD_TUNING
+	// keep pressure values (analog throttle/brake from the triggers) instead of forcing 255
+#define _RECONCILE_BUTTON(button) \
+	{ if ( State1.button || State2.button ) ReconState.button = Max(State1.button, State2.button); }
+#else
 #define _RECONCILE_BUTTON(button) \
 	{ if ( State1.button || State2.button ) ReconState.button = 255; }
+#endif
 
 #define _RECONCILE_AXIS_POSITIVE(axis) \
 	{ if ( State1.axis >= 0 && State2.axis >= 0 ) ReconState.axis = Max(State1.axis, State2.axis); }
@@ -1740,6 +1914,10 @@ void CPad::UpdatePads(void)
 	}
 	if (IsAffectedByController && (GetPad(0)->PCTempKeyState.CheckForInput() || GetPad(0)->PCTempMouseState.CheckForInput()))
 		IsAffectedByController = false;
+#endif
+#ifdef PAD_TUNING
+	UpdateCamFollowInput();
+	ApplyPadAimMode();
 #endif
 
 	if ( CReplay::IsPlayingBackFromFile() && !FrontEndMenuManager.m_bMenuActive )
@@ -3082,6 +3260,10 @@ bool CPad::DuckJustDown(void)
 {
 	if (ArePlayerControlsDisabled())
 		return false;
+#ifdef PAD_TUNING
+	if (bL3Sprint && IsAffectedByController && this == GetPad(0) && IsWalkStickPushed())
+		return false; // L3 while moving = sprint, see UpdateSprintLatch
+#endif
 
 	return !!(NewState.LeftShock && !OldState.LeftShock);
 }
@@ -3094,29 +3276,60 @@ bool CPad::JumpJustDown(void)
 	return !!(NewState.Square && !OldState.Square);
 }
 
+#ifdef PAD_TUNING
+bool CPad::IsWalkStickPushed(void)
+{
+	float x = NewState.LeftStickX, y = NewState.LeftStickY;
+	return x*x + y*y > 50.0f*50.0f;
+}
+
+// Sprint latch: L3 (while moving) or the sprint button in toggle mode starts sprinting,
+// which then lasts until the stick is released or the same button is pressed again.
+void CPad::UpdateSprintLatch(void)
+{
+	static uint32 lastFrame = ~0u;
+	if (lastFrame == CTimer::GetFrameCounter())
+		return;	// once per frame, GetSprint() is called several times
+	lastFrame = CTimer::GetFrameCounter();
+
+	CPed *ped = CWorld::Players[CWorld::PlayerInFocus].m_pPed;
+	if (!IsAffectedByController || ArePlayerControlsDisabled() || !IsWalkStickPushed() || (ped && ped->InVehicle())) {
+		bSprintLatched = false;
+		return;
+	}
+	bool sprintJustDown = CURMODE == 2 ? (NewState.Circle && !OldState.Circle) : (NewState.Cross && !OldState.Cross);
+	if (bSprintToggle && sprintJustDown)
+		bSprintLatched = !bSprintLatched;
+	if (bL3Sprint && NewState.LeftShock && !OldState.LeftShock)
+		bSprintLatched = !bSprintLatched;
+}
+#endif
+
 bool CPad::GetSprint(void)
 {
 	if ( ArePlayerControlsDisabled() )
 		return false;
 
+	bool held = false;
 	switch (CURMODE)
 	{
 		case 0:
 		case 1:
 		case 3:
-		{
-			return !!NewState.Cross;
-
+			held = !!NewState.Cross;
 			break;
-		}
 
 		case 2:
-		{
-			return !!NewState.Circle;
-
+			held = !!NewState.Circle;
 			break;
-		}
 	}
+#ifdef PAD_TUNING
+	if (this == GetPad(0) && (bSprintToggle || bL3Sprint)) {
+		UpdateSprintLatch();
+		return held || bSprintLatched;
+	}
+#endif
+	return held;
 
 	return false;
 }
@@ -3340,8 +3553,19 @@ bool CPad::SniperZoomOut(void)
 
 int16 CPad::SniperModeLookLeftRight(void)
 {
+#ifdef RIGHT_STICK_SNIPER_AIM
+	// aim with whichever stick is pushed further (right stick normally)
+	int16 axis = Abs(NewState.RightStickX) >= Abs(NewState.LeftStickX) ? NewState.RightStickX : NewState.LeftStickX;
+#else
 	int16 axis = NewState.LeftStickX;
+#endif
 	int16 dpad = (NewState.DPadRight - NewState.DPadLeft) / 2;
+#ifdef PAD_TUNING
+	// the scope cameras square this value themselves, so only a gentle share of the curve here
+	if (Abs(axis) > Abs(dpad))
+		return (int16)PadStickCurve(axis, nAimSensitivity, 1.0f + (nLookCurve / 10.0f - 1.0f) * 0.6f, 128.0f);
+	return dpad;
+#endif
 
 	if ( Abs(axis) > Abs(dpad) ) {
 		if ( Abs(axis) > 35.0f ) {
@@ -3355,7 +3579,11 @@ int16 CPad::SniperModeLookLeftRight(void)
 
 int16 CPad::SniperModeLookUpDown(void)
 {
+#ifdef RIGHT_STICK_SNIPER_AIM
+	int16 axis = Abs(NewState.RightStickY) >= Abs(NewState.LeftStickY) ? NewState.RightStickY : NewState.LeftStickY;
+#else
 	int16 axis = NewState.LeftStickY;
+#endif
 	int16 dpad;
 
 #ifdef FIX_BUGS
@@ -3367,6 +3595,11 @@ int16 CPad::SniperModeLookUpDown(void)
 	} else {
 		dpad = (NewState.DPadUp - NewState.DPadDown) / 2;
 	}
+#ifdef PAD_TUNING
+	if (Abs(axis) > Abs(dpad))
+		return (int16)PadStickCurve(axis, nAimSensitivity, 1.0f + (nLookCurve / 10.0f - 1.0f) * 0.6f, 128.0f);
+	return dpad;
+#endif
 
 	if ( Abs(axis) > Abs(dpad) ) {
 	    if ( Abs(axis) > 35.0f ) {
@@ -3381,6 +3614,11 @@ int16 CPad::SniperModeLookUpDown(void)
 int16 CPad::LookAroundLeftRight(void)
 {
 	float axis = GetPad(0)->NewState.RightStickX;
+#ifdef PAD_TUNING
+	if (GetLookBehindForPed())
+		return 0;
+	return (int16)PadStickCurve((int16)axis, nLookSensitivity, nLookCurve / 10.0f, 170.0f);
+#endif
 
 	if ( Abs(axis) > 85 && !GetLookBehindForPed() )
 		return (int16) ( (axis + ( ( axis > 0 ) ? -85 : 85) )
@@ -3401,6 +3639,11 @@ int16 CPad::LookAroundUpDown(void)
 #endif
 	if (CPad::bInvertLook4Pad)
 		axis = -axis;
+#ifdef PAD_TUNING
+	if (GetLookBehindForPed())
+		return 0;
+	return (int16)PadStickCurve(axis, nLookSensitivity, nLookCurve / 10.0f, 170.0f);
+#endif
 
 	if ( Abs(axis) > 85 && !GetLookBehindForPed() )
 		return (int16) ( (axis + ( ( axis > 0 ) ? -85 : 85) )

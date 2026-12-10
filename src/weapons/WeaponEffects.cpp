@@ -109,14 +109,22 @@ CWeaponEffects::Render(void)
 			float recipz = 1.0f / pos.z;
 			CSprite::RenderOneXLUSprite_Rotate_Aspect(pos.x, pos.y, pos.z,
 				w, h,
+#ifdef VICE_TARGET_COLOURS
+				255, 110, 80, 170,	// coral
+#else
 				255, 88, 100, 158,
+#endif
 				recipz, gCrossHair.m_fRotation, gCrossHair.m_nAlpha);
 				
 			float recipz2 = 1.0f / pos.z;
 			
 			CSprite::RenderOneXLUSprite_Rotate_Aspect(pos.x, pos.y, pos.z,
 				size*w, size*h,
+#ifdef VICE_TARGET_COLOURS
+				170, 70, 255, 170,	// violet
+#else
 				107, 134, 247, 158,
+#endif
 				recipz2, TWOPI - gCrossHair.m_fRotation, gCrossHair.m_nAlpha);
 						
 			gCrossHair.m_fRotation += 0.02f;

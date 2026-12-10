@@ -25,6 +25,72 @@
 #include "VarConsole.h"
 #include "SaveBuf.h"
 
+#ifdef PAD_TUNING
+// Console-style lock-on while playing on a pad (see CPad::ApplyPadAimMode):
+// pick the target closest to where the camera looks, not where Tommy faces.
+static bool
+UsingPadLockOn(void)
+{
+	return CPad::bPadAutoAim && CPad::IsAffectedByController && !CCamera::m_bUseMouse3rdPerson;
+}
+static bool gPadTargetWeighting = false;
+static uint32 ms_nLastPadLockMs = 0;
+
+// In front of the camera (not of Tommy), within reach, and in line of sight
+static bool
+PadLockOnCanSee(CPed *self, CEntity *target, float weaponRange)
+{
+	CVector2D dist = CVector2D(target->GetPosition()) - CVector2D(self->GetPosition());
+	CVector camFwd = TheCamera.GetForward();
+	if (DotProduct2D(dist, CVector2D(camFwd.x, camFwd.y)) < 0.0f)
+		return false;
+	if (dist.Magnitude() >= Max(40.0f, Min(weaponRange, 60.0f)))
+		return false;
+	CColPoint colpoint;
+	CEntity *ent;
+	return !CWorld::ProcessLineOfSight(self->GetPosition() + CVector(0.f, 0.f, 1.f), target->GetPosition() + CVector(0.f, 0.f, 1.f),
+		colpoint, ent, true, false, false, false, false, false, false, false);
+}
+
+// D-pad up/down while locked on: the nearest target above / below the current one,
+// as seen from the camera (balconies, stairs, rooftops)
+static CEntity *
+FindVerticalLockOnTarget(CPlayerPed *self, CEntity *current, bool up)
+{
+	float weaponRange = CWeaponInfo::GetWeaponInfo(self->GetWeapon()->m_eWeaponType)->m_fRange;
+	CVector cam = TheCamera.GetPosition();
+	CVector d0 = current->GetPosition() - cam;
+	float elev0 = CGeneral::GetATanOfXY(d0.Magnitude2D(), d0.z);
+	float azim0 = CGeneral::GetATanOfXY(d0.x, d0.y);
+	CEntity *best = nil;
+	float bestScore = 1.0e9f;
+	for (int h = CPools::GetPedPool()->GetSize() - 1; h >= 0; h--) {
+		CPed *ped = CPools::GetPedPool()->GetSlot(h);
+		if (!ped || ped == self || ped == current || ped->DyingOrDead() || ped->m_leader == self || ped->bNeverEverTargetThisPed)
+			continue;
+#ifndef AIMING_VEHICLE_OCCUPANTS
+		if (ped->bInVehicle && !(ped->m_pMyVehicle && ped->m_pMyVehicle->IsBike()))
+			continue;
+#endif
+		if ((ped->GetPosition() - self->GetPosition()).Magnitude() > weaponRange || !PadLockOnCanSee(self, ped, weaponRange))
+			continue;
+		CVector d = ped->GetPosition() - cam;
+		float dElev = CGeneral::GetATanOfXY(d.Magnitude2D(), d.z) - elev0;
+		float dAzim = Abs(CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(d.x, d.y) - azim0));
+		if (up ? dElev < DEGTORAD(2.0f) : dElev > -DEGTORAD(2.0f))
+			continue;
+		float score = Abs(dElev) + 0.7f * dAzim;	// mostly straight above / below
+		if (score < bestScore) {
+			bestScore = score;
+			best = ped;
+		}
+	}
+	return best;
+}
+#else
+static bool PadLockOnCanSee(CPed *, CEntity *, float) { return false; }
+#endif
+
 #define PAD_MOVE_TO_GAME_WORLD_MOVE 60.0f
 
 bool CPlayerPed::bDontAllowWeaponChange;
@@ -1018,6 +1084,20 @@ CPlayerPed::EvaluateTarget(CEntity *candidate, CEntity **targetPtr, float *lastC
 			angleBetweenUs = CGeneral::LimitAngle(angleBetweenUs - angleOffset);
 
 			float closeness = -dist - 5.0f * Abs(angleBetweenUs);
+#ifdef PAD_TUNING
+			// Vice City gives 2 stars for pointing a gun at a cop: don't let the automatic
+			// pick do that for you when you're not wanted (switching to one on purpose still can)
+			if (gPadTargetWeighting && CPad::bAutoAimSkipCops && candidate->IsPed() &&
+			    ((CPed*)candidate)->m_nPedType == PEDTYPE_COP && m_pWanted && m_pWanted->GetWantedLevel() == 0)
+				return;
+			if (gPadTargetWeighting) {
+				// camera-relative: anyone in view (within 70 deg of the camera) is a candidate,
+				// and the one nearest the screen centre wins over the merely closest one
+				if (Abs(angleBetweenUs) > DEGTORAD(70.0f))
+					return;
+				closeness = -0.4f * dist - 25.0f * Abs(angleBetweenUs);
+			}
+#endif
 			if (priority) {
 				closeness += 30.0f;
 			}
@@ -1043,21 +1123,32 @@ CPlayerPed::CanIKReachThisTarget(CVector target, CWeapon* weapon, bool zRotImpor
 void
 CPlayerPed::RotatePlayerToTrackTarget(void)
 {
-	if (CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
+	float limit = DEGTORAD(25.0f);
+	if (CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM)) {
+#ifdef PAD_TUNING
+		// Pad lock-on: one-handed guns keep their free arm aim (you can still run any way),
+		// but never let the target leave the arm's reach, and square up when standing still.
+		if (!UsingPadLockOn())
+			return;
+		bool moving = m_nMoveState == PEDMOVE_WALK || m_nMoveState == PEDMOVE_RUN || m_nMoveState == PEDMOVE_SPRINT;
+		limit = moving ? DEGTORAD(60.0f) : DEGTORAD(25.0f);
+#else
 		return;
+#endif
+	}
 
 	float angleToFace = CGeneral::GetRadianAngleBetweenPoints(
 		m_pPointGunAt->GetPosition().x, m_pPointGunAt->GetPosition().y,
 		GetPosition().x, GetPosition().y);
 
 	float angleDiff = CGeneral::LimitRadianAngle(m_fRotationCur - angleToFace);
-	if (angleDiff < -DEGTORAD(25.0f)) {
-		m_fRotationCur -= angleDiff + DEGTORAD(25.0f);
-		m_fRotationDest -= angleDiff + DEGTORAD(25.0f);
+	if (angleDiff < -limit) {
+		m_fRotationCur -= angleDiff + limit;
+		m_fRotationDest -= angleDiff + limit;
 
-	} else if (angleDiff > DEGTORAD(25.0f)) {
-		m_fRotationCur -= angleDiff - DEGTORAD(25.0f);
-		m_fRotationDest -= angleDiff - DEGTORAD(25.0f);
+	} else if (angleDiff > limit) {
+		m_fRotationCur -= angleDiff - limit;
+		m_fRotationDest -= angleDiff - limit;
 	}
 }
 
@@ -1097,6 +1188,17 @@ CPlayerPed::FindNextWeaponLockOnTarget(CEntity *previousTarget, bool lookToLeft)
 	if (!nextTarget)
 		return false;
 
+#ifdef PAD_TUNING
+	if (UsingPadLockOn()) {
+		// switching targets: turn Tommy toward the new one right away so the arm can reach it
+		float angleToFace = CGeneral::GetRadianAngleBetweenPoints(nextTarget->GetPosition().x, nextTarget->GetPosition().y,
+			GetPosition().x, GetPosition().y);
+		if (Abs(CGeneral::LimitRadianAngle(angleToFace - m_fRotationCur)) > DEGTORAD(25.0f)) {
+			m_fRotationCur = m_fRotationDest = CGeneral::LimitRadianAngle(angleToFace);
+			SetHeading(m_fRotationCur);
+		}
+	}
+#endif
 	SetWeaponLockOnTarget(nextTarget);
 	bDontAllowWeaponChange = true;
 	SetPointGunAt(nextTarget);
@@ -1122,6 +1224,15 @@ CPlayerPed::FindWeaponLockOnTarget(void)
 	// nextTarget = nil; // duplicate
 	float lastCloseness = -10000.0f;
 	float referenceBeta = CGeneral::GetATanOfXY(GetForward().x, GetForward().y);
+	bool zRotImportant = true;
+#ifdef PAD_TUNING
+	gPadTargetWeighting = UsingPadLockOn();
+	if (gPadTargetWeighting) {
+		CVector camFwd = TheCamera.GetForward();
+		referenceBeta = CGeneral::GetATanOfXY(camFwd.x, camFwd.y);
+		zRotImportant = false; // Tommy turns to the target anyway
+	}
+#endif
 	for (int h = CPools::GetPedPool()->GetSize() - 1; h >= 0; h--) {
 		CPed *pedToCheck = CPools::GetPedPool()->GetSlot(h);
 		if (pedToCheck) {
@@ -1131,7 +1242,7 @@ CPlayerPed::FindWeaponLockOnTarget(void)
 					&& (!pedToCheck->bInVehicle || (pedToCheck->m_pMyVehicle && pedToCheck->m_pMyVehicle->IsBike()))
 #endif
 					&& pedToCheck->m_leader != this && !pedToCheck->bNeverEverTargetThisPed
-					&& OurPedCanSeeThisOne(pedToCheck) && CanIKReachThisTarget(pedToCheck->GetPosition(), GetWeapon(), true)) {
+					&& (zRotImportant ? OurPedCanSeeThisOne(pedToCheck) : PadLockOnCanSee(this, pedToCheck, weaponRange)) && CanIKReachThisTarget(pedToCheck->GetPosition(), GetWeapon(), zRotImportant)) {
 
 					EvaluateTarget(pedToCheck, &nextTarget, &lastCloseness,
 						weaponRange, referenceBeta, IsThisPedAnAimingPriority(pedToCheck));
@@ -1141,12 +1252,26 @@ CPlayerPed::FindWeaponLockOnTarget(void)
 	}
 	for (int i = 0; i < ARRAY_SIZE(m_nTargettableObjects); i++) {
 		CObject *obj = CPools::GetObjectPool()->GetAt(m_nTargettableObjects[i]);
-		if (obj && !obj->bHasBeenDamaged && CanIKReachThisTarget(obj->GetPosition(), GetWeapon(), true))
+		if (obj && !obj->bHasBeenDamaged && CanIKReachThisTarget(obj->GetPosition(), GetWeapon(), zRotImportant))
 			EvaluateTarget(obj, &nextTarget, &lastCloseness, weaponRange, referenceBeta, true);
 	}
+#ifdef PAD_TUNING
+	gPadTargetWeighting = false;
+#endif
 	if (!nextTarget)
 		return false;
 
+#ifdef PAD_TUNING
+	if (!zRotImportant) {
+		// target may be well off Tommy's facing (camera-relative pick): turn him first so the IK can aim
+		float angleToFace = CGeneral::GetRadianAngleBetweenPoints(nextTarget->GetPosition().x, nextTarget->GetPosition().y,
+			GetPosition().x, GetPosition().y);
+		if (Abs(CGeneral::LimitRadianAngle(angleToFace - m_fRotationCur)) > DEGTORAD(70.0f)) {
+			m_fRotationCur = m_fRotationDest = CGeneral::LimitRadianAngle(angleToFace);
+			SetHeading(m_fRotationCur);
+		}
+	}
+#endif
 	SetWeaponLockOnTarget(nextTarget);
 	bDontAllowWeaponChange = true;
 	SetPointGunAt(nextTarget);
@@ -1417,6 +1542,10 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 #endif
 
 	if (padUsed->GetTarget() && m_nSelectedWepSlot == m_currentWeapon && m_nMoveState != PEDMOVE_SPRINT && !TheCamera.Using1stPersonWeaponMode() && weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM)) {
+#ifdef PAD_TUNING
+		if (m_pPointGunAt)
+			ms_nLastPadLockMs = CTimer::GetTimeInMilliseconds();
+#endif
 		if (m_pPointGunAt) {
 			// what??
 			if (!m_pPointGunAt
@@ -1430,6 +1559,24 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 				return;
 			}
 
+#ifdef PAD_TUNING
+			// With gore on the game keeps you locked on a corpse; on pad lock-on, let go after
+			// a short beat so the next target gets picked automatically.
+			if (UsingPadLockOn() && m_pPointGunAt->IsPed() && ((CPed*)m_pPointGunAt)->DyingOrDead()) {
+				static CEntity *deadTarget = nil;
+				static uint32 deadSince = 0;
+				uint32 now = CTimer::GetTimeInMilliseconds();
+				if (deadTarget != m_pPointGunAt) {
+					deadTarget = m_pPointGunAt;
+					deadSince = now;
+				} else if (now - deadSince > 200) {
+					deadTarget = nil;
+					ms_nLastPadLockMs = now - 250;	// re-target on the very next try
+					ClearWeaponTarget();
+					return;
+				}
+			}
+#endif
 			if (m_pPointGunAt->IsPed() && (
 #ifndef AIMING_VEHICLE_OCCUPANTS
 				(((CPed*)m_pPointGunAt)->bInVehicle && (!((CPed*)m_pPointGunAt)->m_pMyVehicle || !((CPed*)m_pPointGunAt)->m_pMyVehicle->IsBike())) ||
@@ -1449,10 +1596,36 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 			}
 
 			if (m_pPointGunAt) {
-				if (padUsed->ShiftTargetLeftJustDown())
+				bool left = padUsed->ShiftTargetLeftJustDown();
+				bool right = padUsed->ShiftTargetRightJustDown();
+#ifdef PAD_TUNING
+				if (UsingPadLockOn()) {
+					// D-pad left/right also switch targets while locked on
+					left = left || (padUsed->NewState.DPadLeft && !padUsed->OldState.DPadLeft);
+					right = right || (padUsed->NewState.DPadRight && !padUsed->OldState.DPadRight);
+				}
+#endif
+				if (left)
 					FindNextWeaponLockOnTarget(m_pPointGunAt, true);
-				if (padUsed->ShiftTargetRightJustDown())
+				if (right)
 					FindNextWeaponLockOnTarget(m_pPointGunAt, false);
+#ifdef PAD_TUNING
+				if (UsingPadLockOn() && m_pPointGunAt) {
+					bool up = padUsed->NewState.DPadUp && !padUsed->OldState.DPadUp;
+					bool down = padUsed->NewState.DPadDown && !padUsed->OldState.DPadDown;
+					CEntity *next = (up || down) ? FindVerticalLockOnTarget(this, m_pPointGunAt, up) : nil;
+					if (next) {
+						float angleToFace = CGeneral::GetRadianAngleBetweenPoints(next->GetPosition().x, next->GetPosition().y,
+							GetPosition().x, GetPosition().y);
+						if (Abs(CGeneral::LimitRadianAngle(angleToFace - m_fRotationCur)) > DEGTORAD(25.0f)) {
+							m_fRotationCur = m_fRotationDest = CGeneral::LimitRadianAngle(angleToFace);
+							SetHeading(m_fRotationCur);
+						}
+						SetWeaponLockOnTarget(next);
+						SetPointGunAt(next);
+					}
+				}
+#endif
 			}
 			TheCamera.SetNewPlayerWeaponMode(CCam::MODE_SYPHON, 0, 0);
 			TheCamera.UpdateAimingCoors(m_pPointGunAt->GetPosition());
@@ -1460,6 +1633,19 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		} else if (!CCamera::m_bUseMouse3rdPerson) {
 			if (padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget)
 				FindWeaponLockOnTarget();
+#ifdef PAD_TUNING
+			else if (UsingPadLockOn()) {
+				// Lost the target (killed, out of range) while still holding aim:
+				// pick the next one after a short beat, for up to 2 s.
+				static uint32 nextTry = 0;
+				uint32 now = CTimer::GetTimeInMilliseconds();
+				if (now - ms_nLastPadLockMs < 2000 && now >= nextTry && now - ms_nLastPadLockMs > 250) {
+					nextTry = now + 150;
+					if (FindWeaponLockOnTarget())
+						ms_nLastPadLockMs = now;
+				}
+			}
+#endif
 		}
 	} else if (m_pPointGunAt) {
 		ClearWeaponTarget();
@@ -1486,6 +1672,24 @@ CPlayerPed::MovementDisabledBecauseOfTargeting(void)
 {
 	return m_pPointGunAt && !CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM);
 }
+
+#ifdef PAD_TUNING
+// PC camera + pad with auto-follow: instead of the PC's always-face-the-camera strafing,
+// Tommy turns and runs where the left stick points (like the console games) and the
+// camera swings round behind him. While the fire button is held (and briefly after) he
+// goes back to facing the camera, so hip-fire still goes where the crosshair is.
+bool
+CPlayerPed::UsePadTurnToRun(CPad *padUsed)
+{
+	static uint32 lastFireMs = 0;
+	if (!padUsed || padUsed != CPad::GetPad(0) || !CPad::bCamAutoFollow || !CPad::IsAffectedByController)
+		return false;
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if (padUsed->GetWeapon())
+		lastFireMs = now;
+	return now - lastFireMs > 600;
+}
+#endif
 
 void
 CPlayerPed::PlayerControlZelda(CPad *padUsed)
@@ -1810,6 +2014,9 @@ CPlayerPed::ProcessControl(void)
 				} else if (TheCamera.Cams[0].Using3rdPersonMouseCam()
 #ifdef FREE_CAM
 					&& !CCamera::bFreeCam
+#endif
+#ifdef PAD_TUNING
+					&& !UsePadTurnToRun(padUsed)
 #endif
 					) {
 					if (padUsed)

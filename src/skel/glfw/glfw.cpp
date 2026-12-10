@@ -35,6 +35,7 @@ long _dwOperatingSystemVersion;
 #include "skeleton.h"
 #include "platform.h"
 #include "crossplatform.h"
+#include "DualSenseFX.h"
 
 #include "main.h"
 #include "FileMgr.h"
@@ -44,6 +45,9 @@ long _dwOperatingSystemVersion;
 #include "DMAudio.h"
 #include "ControllerConfig.h"
 #include "Frontend.h"
+#include "World.h"
+#include "PlayerInfo.h"
+#include "Vehicle.h"
 #include "Game.h"
 #include "PCSave.h"
 #include "MemoryCard.h"
@@ -2565,11 +2569,22 @@ void CapturePad(RwInt32 padID)
 
 		// glfw returns 0.0 for non-existent axises(which is bullocks) so we treat it as deadzone, and keep value of previous frame.
 		// otherwise if this axis is present, -1 = released, 1 = pressed
+		// DualSenseFX can move the press point deeper (default 10% of travel, i.e. -0.8) so a
+		// "weapon" adaptive trigger fires at its click. Small hysteresis when moved.
+		float ltOn = DualSenseFX::GetTriggerPressPoint(0) * 2.0f - 1.0f;
+		float rtOn = DualSenseFX::GetTriggerPressPoint(1) * 2.0f - 1.0f;
+		if (ltOn > -0.79f && ControlsManager.m_NewState.mappedButtons[15]) ltOn -= 0.1f;
+		if (rtOn > -0.79f && ControlsManager.m_NewState.mappedButtons[16]) rtOn -= 0.1f;
+
+#ifdef PAD_TUNING
+		if (lt != 0.0f) CPad::fTriggerDepth[0] = (lt + 1.0f) * 0.5f;
+		if (rt != 0.0f) CPad::fTriggerDepth[1] = (rt + 1.0f) * 0.5f;
+#endif
 		if (lt != 0.0f)
-			ControlsManager.m_NewState.mappedButtons[15] = lt > -0.8f;
+			ControlsManager.m_NewState.mappedButtons[15] = lt > ltOn;
 
 		if (rt != 0.0f)
-			ControlsManager.m_NewState.mappedButtons[16] = rt > -0.8f;
+			ControlsManager.m_NewState.mappedButtons[16] = rt > rtOn;
 	}
 	// TODO? L2-R2 axes(not buttons-that's fine) on joysticks that don't have SDL gamepad mapping AREN'T handled, and I think it's impossible to do without mapping.
 
@@ -2614,12 +2629,58 @@ void CapturePad(RwInt32 padID)
 		if ( Abs(leftStickPos.y)  > 0.3f )
 			pad->PCTempJoyState.LeftStickY	= (int32)(leftStickPos.y  * 128.0f);
 		
+#ifdef PAD_TUNING
+		// Right stick: small radial deadzone, rescaled so movement starts from zero
+		// instead of jumping to 30% (the old per-axis 0.3 deadzone).
+		{
+			float dz = Clamp(CPad::nRightDeadzone, 0, 50) / 100.0f;
+			float mag = Sqrt(rightStickPos.x * rightStickPos.x + rightStickPos.y * rightStickPos.y);
+			if ( mag > dz && mag > 0.0f ) {
+				float scale = Min((mag - dz) / (1.0f - dz), 1.0f) / mag;
+				pad->PCTempJoyState.RightStickX = (int32)Clamp(rightStickPos.x * scale * 128.0f, -128.0f, 128.0f);
+				pad->PCTempJoyState.RightStickY = (int32)Clamp(rightStickPos.y * scale * 128.0f, -128.0f, 128.0f);
+			}
+		}
+#else
 		if ( Abs(rightStickPos.x) > 0.3f )
 			pad->PCTempJoyState.RightStickX = (int32)(rightStickPos.x * 128.0f);
 
 		if ( Abs(rightStickPos.y) > 0.3f )
 			pad->PCTempJoyState.RightStickY = (int32)(rightStickPos.y * 128.0f);
+#endif
 	}
+
+#ifdef PAD_TUNING
+	// Analog pedals: the vehicles already read accelerate/brake as 0..255 (PS2 pressure
+	// buttons), so when they are bound to L2/R2 pass the trigger depth instead of 255.
+	if ( CPad::bAnalogPedals && padID == 0 && !CPad::m_bMapPadOneToPadTwo && ControlsManager.m_NewState.isGamepad &&
+	     !FrontEndMenuManager.m_bMenuActive && FindPlayerVehicle() ) {
+		CPad *pad = CPad::GetPad(0);	// the binding handlers always write pad 1's state
+		int accelKey = ControlsManager.m_aSettings[VEHICLE_ACCELERATE][JOYSTICK].m_Key;
+		int brakeKey = ControlsManager.m_aSettings[VEHICLE_BRAKE][JOYSTICK].m_Key;
+		// press point (10%) -> ~5%, nearly full (90%) -> 100%
+		#define PEDAL(depth) ((int16)Clamp(13.0f + ((depth) - 0.1f) / 0.8f * 242.0f, 13.0f, 255.0f))
+		CVehicle *veh = FindPlayerVehicle();
+		bool twoStage = CPad::bTwoStageThrottle && (veh->IsCar() || veh->IsBike() || veh->IsBoat());
+		if ( (accelKey == 5 || accelKey == 6) && pad->PCTempJoyState.Cross == 255 && ControlsManager.m_NewState.mappedButtons[accelKey == 5 ? 15 : 16] ) {
+			float depth = CPad::fTriggerDepth[accelKey == 5 ? 0 : 1];
+			if ( twoStage ) {
+				// light zone up to the wall: gentle, proportional; through the wall: full throttle
+				float wallStart = DualSenseFX::THROTTLE_WALL_START / 10.0f;
+				float fullAt = DualSenseFX::THROTTLE_WALL_END / 10.0f + 0.02f;
+				float light = Clamp(CPad::nLightThrottlePct, 10, 100) / 100.0f * 255.0f;
+				if ( depth >= fullAt )
+					pad->PCTempJoyState.Cross = 255;
+				else
+					pad->PCTempJoyState.Cross = (int16)Clamp(13.0f + (depth - 0.1f) / (wallStart - 0.1f) * (light - 13.0f), 13.0f, light);
+			} else
+				pad->PCTempJoyState.Cross = PEDAL(depth);
+		}
+		if ( (brakeKey == 5 || brakeKey == 6) && pad->PCTempJoyState.Square == 255 && ControlsManager.m_NewState.mappedButtons[brakeKey == 5 ? 15 : 16] )
+			pad->PCTempJoyState.Square = PEDAL(CPad::fTriggerDepth[brakeKey == 5 ? 0 : 1]);
+		#undef PEDAL
+	}
+#endif
 
 	_psHandleVibration();
 

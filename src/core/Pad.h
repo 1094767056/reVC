@@ -180,6 +180,37 @@ public:
 
 #ifdef DETECT_PAD_INPUT_SWITCH
 	static bool IsAffectedByController;
+#ifdef PAD_TUNING
+	static int32 nLookSensitivity;   // % camera (right stick)
+	static int32 nAimSensitivity;    // % scoped / first-person aim
+	static int32 nLookCurve;         // response curve exponent x10 (10 = linear)
+	static int32 nRightDeadzone;     // % radial deadzone of the right stick
+	static bool bL3Sprint;           // L3 while moving toggles sprint (crouch when standing)
+	static bool bSprintToggle;       // sprint button toggles instead of hold
+	static bool bPadAutoAim;         // console-style lock-on + free camera while using a pad
+	static bool bAnalogPedals;       // accelerate/brake follow trigger depth when bound to L2/R2
+	static float fTriggerDepth[2];   // last L2 / R2 depth 0..1 (set by the platform layer)
+	static bool bSprintLatched;
+	bool IsWalkStickPushed(void);
+	void UpdateSprintLatch(void);
+	static void ApplyPadAimMode(void);
+	static bool GetUserCameraMode(bool *mouse3rd, bool *freeCam); // true while auto-aim overrides them
+	static bool IsPadAimModeActive(void);
+	static bool bTwoStageThrottle;   // light press = gentle throttle, past the trigger "wall" = full
+	static bool bAutoAimSkipCops;    // automatic lock-on ignores cops while not wanted (aiming at one = 2 stars)
+	static bool bSirenDoubleClick;   // emergency vehicles: double-click horn = siren, hold = horn
+	static bool bCamAutoFollow;      // PC camera eases behind the player when the right stick is idle
+	static int32 nCamFollowDelay;    // ms of right-stick idle before it starts
+	static int32 nCamFollowSpeed;    // %
+	static uint32 nLastLookInputTime; // last right-stick or mouse look (for auto-follow)
+	static float fPadWalkAmount;      // left stick deflection 0..1 from the pad only
+	static bool bPadWalkBackward;     // left stick pulled back (within 70 deg of straight down)
+	static uint32 nCamFollowActiveTime; // last frame auto-follow moved the camera (diagnostics)
+	static void UpdateCamFollowInput(void);
+	static bool bCamFollowLog;        // debug: print auto-follow state once a second
+	static bool SirenHornGesture(bool *toggleSiren); // returns "horn sounding"; once-per-frame safe
+	static int32 nLightThrottlePct;  // throttle at the end of the light zone
+#endif
 #endif
 	CPad() { }
 	~CPad() { }
@@ -442,6 +473,7 @@ public:
 
 	bool GetTriangleJustDown()       { return !!(NewState.Triangle && !OldState.Triangle); }
 	bool GetCircleJustDown()         { return !!(NewState.Circle && !OldState.Circle); }
+	bool GetCircleOrTriangleJustDown() { return GetCircleJustDown() || GetTriangleJustDown(); }
 	bool GetCrossJustDown()          { return !!(NewState.Cross && !OldState.Cross); }
 	bool GetSquareJustDown()         { return !!(NewState.Square && !OldState.Square); }
 	bool GetDPadUpJustDown()         { return !!(NewState.DPadUp && !OldState.DPadUp); }
@@ -461,6 +493,7 @@ public:
   
 	bool GetTriangleJustUp() { return !!(!NewState.Triangle && OldState.Triangle); }
 	bool GetCircleJustUp() { return !!(!NewState.Circle && OldState.Circle); }
+	bool GetCircleOrTriangleJustUp() { return GetCircleJustUp() || GetTriangleJustUp(); }
 	bool GetCrossJustUp() { return !!(!NewState.Cross && OldState.Cross); }
 	bool GetSquareJustUp() { return !!(!NewState.Square && OldState.Square); }
 	bool GetDPadUpJustUp() { return !!(!NewState.DPadUp && OldState.DPadUp); }

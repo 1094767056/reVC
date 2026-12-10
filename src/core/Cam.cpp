@@ -1415,6 +1415,52 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		else
 			AlphaOffset = 0.0f;
 	}
+#ifdef PAD_TUNING
+	// Pad auto-follow (like modern GTA): when the right stick has been left alone for a
+	// moment and the player is walking with the left stick, ease the camera round behind
+	// him and back to the normal height. Touching the right stick or the mouse takes over
+	// instantly. Keyboard walking never triggers it (it only looks at the pad's stick).
+	{
+		static uint32 logTime = 0, nCalls = 0, nApplied = 0;
+		uint32 now = CTimer::GetTimeInMilliseconds();
+		CPed *ped = (CPed*)CamTargetEntity;
+		float stickSpeed = ped->IsPlayer() ? ((CPlayerPed*)ped)->m_fMoveSpeed : 0.0f;
+		float speedFactor = 0.0f;
+		switch(ped->m_nMoveState){
+		case PEDMOVE_WALK: speedFactor = 0.6f; break;
+		case PEDMOVE_RUN: speedFactor = 1.0f; break;
+		case PEDMOVE_SPRINT: speedFactor = 1.6f; break;
+		default:
+			if(stickSpeed > 0.1f) speedFactor = Clamp(stickSpeed, 0.6f, 1.6f);
+			break;
+		}
+		bool lookIdle = now - CPad::nLastLookInputTime > (uint32)Clamp(CPad::nCamFollowDelay, 0, 5000);
+		bool camFree = !TheCamera.m_bUseTransitionBeta && !TheCamera.m_bCamDirectlyBehind && !TheCamera.m_bCamDirectlyInFront;
+		bool controls = !CPad::GetPad(0)->ArePlayerControlsDisabled();
+		float behind = CGeneral::LimitRadianAngle(TargetOrientation + PI);   // this camera's Beta points from the player to the camera
+		nCalls++;
+		// running back toward the camera: leave it where it is (no spinning round), like GTA V
+		if(CPad::bCamAutoFollow && speedFactor > 0.0f && CPad::fPadWalkAmount > 0.25f && !CPad::bPadWalkBackward &&
+		   controls && lookIdle && camFree){
+			float rate = 0.035f * speedFactor * Clamp(CPad::nCamFollowSpeed, 10, 300) / 100.0f;
+			float k = Min(1.0f, rate * CTimer::GetTimeStep());
+			BetaOffset += CGeneral::LimitRadianAngle(behind - Beta) * k;
+			AlphaOffset += (fDefaultAlphaOrient - Alpha) * k * 0.5f;
+			CPad::nCamFollowActiveTime = now;
+			nApplied++;
+		}
+		if(CPad::bCamFollowLog && now - logTime >= 1000){
+			printf("[AutoFollow] frames=%u applied=%u | on=%d walkStick=%.2f moveState=%d stickSpeed=%.2f lookIdle=%d "
+			       "controlsOff=0x%X transition=%d behind=%d front=%d | beta=%.2f behindPlayer=%.2f\n",
+			       nCalls, nApplied, CPad::bCamAutoFollow, CPad::fPadWalkAmount, (int)ped->m_nMoveState, stickSpeed, lookIdle,
+			       CPad::GetPad(0)->DisablePlayerControls, TheCamera.m_bUseTransitionBeta, TheCamera.m_bCamDirectlyBehind,
+			       TheCamera.m_bCamDirectlyInFront, Beta, behind);
+			fflush(stdout);
+			nCalls = nApplied = 0;
+			logTime = now;
+		}
+	}
+#endif
 
 	Alpha += AlphaOffset;
 	Beta += BetaOffset;
@@ -1528,7 +1574,12 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 
 	if(((CPed*)CamTargetEntity)->CanStrafeOrMouseControl() && CDraw::FadeValue < 250 &&
 	   (TheCamera.GetFadingDirection() != FADE_OUT || CDraw::FadeValue <= 100) &&
-	   !CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
+	   !CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)
+#ifdef PAD_TUNING
+	   // pad turn-to-run: Tommy turns toward the left stick, don't lock him to the camera
+	   && !(CamTargetEntity == FindPlayerPed() && CPlayerPed::UsePadTurnToRun(CPad::GetPad(0)))
+#endif
+	   ){
 		float Heading = Front.Heading();
 		((CPed*)TheCamera.pTargetEntity)->m_fRotationCur = Heading;
 		((CPed*)TheCamera.pTargetEntity)->m_fRotationDest = Heading;
@@ -4618,7 +4669,13 @@ CCam::Process_FollowPed_Rotation(const CVector &CameraTarget, float TargetOrient
 	FOV = DefaultFOV;
 
 	const float MinDist = 2.0f;
+#ifdef PAD_TUNING
+	// pad auto-aim borrows this camera while L2 is held: keep the PC camera's distance
+	// (1.7 + 2.0) instead of the zoom level stored in the save
+	const float MaxDist = CPad::IsPadAimModeActive() ? 3.7f : 2.0f + TheCamera.m_fPedZoomValueSmooth;
+#else
 	const float MaxDist = 2.0f + TheCamera.m_fPedZoomValueSmooth;
+#endif
 	const float BaseOffset = 0.75f;	// base height of camera above target
 
 	CVector TargetCoors = CameraTarget;
@@ -4661,6 +4718,15 @@ CCam::Process_FollowPed_Rotation(const CVector &CameraTarget, float TargetOrient
 	else if(CamDist > MaxDist)
 		Dist *= MaxDist/CamDist;
 	CamDist = Dist.Magnitude();
+#ifdef PAD_TUNING
+	// Ease back out to the normal distance; otherwise a camera that starts close
+	// (fresh load, mode switch) stays glued to the player. Collisions below still pull it in.
+	if(CamDist < MaxDist){
+		float NewDist = CamDist + (MaxDist - CamDist) * Min(1.0f, 0.04f * CTimer::GetTimeStep());
+		Dist *= NewDist/CamDist;
+		CamDist = NewDist;
+	}
+#endif
 
 	// Beta = 0 is looking east, HALFPI is north, &c.
 	// Alpha positive is looking up

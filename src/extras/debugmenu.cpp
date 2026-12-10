@@ -293,6 +293,7 @@ static int minwidth = 100;
 
 void drawMouse(void);
 void drawArrow(RwRect r, int direction, int style);
+static void SetMenuOn(bool on);
 
 Menu toplevel;
 Menu *activeMenu = &toplevel;
@@ -308,6 +309,30 @@ MenuEntry scrollUpEntry("SCROLLUP"), scrollDownEntry("SCROLLDOWN");	// dummies
 	       ((KEYDOWN(rsLCTRL) || KEYDOWN(rsRCTRL)) && KEYJUSTDOWN((RsKeyCodes)key) || \
 	        (KEYJUSTDOWN(rsLCTRL) || KEYJUSTDOWN(rsRCTRL)) && KEYDOWN((RsKeyCodes)key))
 #define CTRLDOWN(key) ((KEYDOWN(rsLCTRL) || KEYDOWN(rsRCTRL)) && KEYDOWN((RsKeyCodes)key))
+
+// Gamepad control of the debug menu (GLFW gamepad button indices)
+enum {
+	PADBTN_CROSS = 0, PADBTN_CIRCLE = 1, PADBTN_L1 = 4, PADBTN_R1 = 5, PADBTN_PS = 8,
+	PADBTN_DPAD_UP = 11, PADBTN_DPAD_RIGHT = 12, PADBTN_DPAD_DOWN = 13, PADBTN_DPAD_LEFT = 14,
+};
+static bool
+PadDown(int b)
+{
+#ifdef RW_GL3
+	return ControlsManager.m_NewState.isGamepad && ControlsManager.m_NewState.mappedButtons[b];
+#else
+	return false;
+#endif
+}
+static bool
+PadJustDown(int b)
+{
+#ifdef RW_GL3
+	return PadDown(b) && !ControlsManager.m_OldState.mappedButtons[b];
+#else
+	return false;
+#endif
+}
 
 
 bool
@@ -886,6 +911,31 @@ processInput(void)
 		}
 	}
 
+	// Gamepad: D-pad = arrows (with auto-repeat), L1/R1 = page up/down
+	{
+		static const int padBtn[4] = { PADBTN_DPAD_LEFT, PADBTN_DPAD_RIGHT, PADBTN_DPAD_UP, PADBTN_DPAD_DOWN };
+		int *padVar[4] = { &leftjustdown, &rightjustdown, &upjustdown, &downjustdown };
+		static int padHeld = -1;
+		static int padDownTime, padRepeatTime;
+		int now = CTimer::GetTimeInMilliseconds();
+		for(int i = 0; i < 4; i++)
+			if(PadJustDown(padBtn[i])){
+				*padVar[i] = 1;
+				padHeld = i;
+				padDownTime = padRepeatTime = now;
+			}
+		if(padHeld >= 0){
+			if(!PadDown(padBtn[padHeld]))
+				padHeld = -1;
+			else if(now - padDownTime > REPEATDELAY && now - padRepeatTime > 120){
+				padRepeatTime = now;
+				*padVar[padHeld] = 1;
+			}
+		}
+		if(PadJustDown(PADBTN_L1)) pgupjustdown = 1;
+		if(PadJustDown(PADBTN_R1)) pgdnjustdown = 1;
+	}
+
 	// Walk through all visible menus and figure out which one the mouse is over
 	mouseOverMenu = nil;
 	mouseOverEntry = nil;
@@ -964,12 +1014,22 @@ processInput(void)
 		activeMenu = mouseOverEntry->menu;
 		activeMenu->changeSelection(mouseOverEntry);
 	}
-	if(KEYJUSTDOWN(rsENTER)){
+	// Gamepad: Cross opens a submenu, or acts like "right" on anything else
+	// (runs commands, toggles switches); Circle goes back, and closes the menu at the top.
+	bool padEnter = PadJustDown(PADBTN_CROSS);
+	bool padBack = PadJustDown(PADBTN_CIRCLE);
+	if(padEnter && !(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUSUB)){
+		rightjustdown = 1;
+		padEnter = false;
+	}
+	if(KEYJUSTDOWN(rsENTER) || padEnter){
 		if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUSUB)
 			activeMenu = ((MenuEntry_Sub*)activeMenu->selectedEntry)->submenu;
-	}else if(KEYJUSTDOWN(rsBACKSP)){
+	}else if(KEYJUSTDOWN(rsBACKSP) || padBack){
 		if(activeMenu->parent)
 			activeMenu = activeMenu->parent;
+		else if(padBack)
+			SetMenuOn(false);
 	}else{
 		if(mouseOverEntry && mouseOverEntry->type == MENUVAR)
 			((MenuEntry_Var*)mouseOverEntry)->processInput(true, mouseOverEntry == activeMenu->selectedEntry);
@@ -1009,18 +1069,31 @@ updateMouse(void)
 	pad->NewMouseControllerState.y = 0.0f;
 }
 
+static uint16 controlsBeforeMenu;
+
+static void
+SetMenuOn(bool on)
+{
+	CPad *pad = CPad::GetPad(0);
+	if(on && !menuOn)
+		controlsBeforeMenu = pad->DisablePlayerControls;
+	if(!on && menuOn && !(controlsBeforeMenu & PLAYERCONTROL_CAMERA))
+		pad->DisablePlayerControls &= (uint16)~PLAYERCONTROL_CAMERA;	// give controls back
+	menuOn = on;
+}
+
 void
 DebugMenuProcess(void)
 {
 	// We only process some input here
 
 	CPad *pad = CPad::GetPad(0);
-	if(CTRLJUSTDOWN('M'))
-		menuOn = !menuOn;
+	if(CTRLJUSTDOWN('M') || PadJustDown(PADBTN_PS))	// Ctrl+M or the PS button
+		SetMenuOn(!menuOn);
 	if(!menuOn)
 		return;
 
-	pad->DisablePlayerControls = 1;
+	pad->DisablePlayerControls |= PLAYERCONTROL_CAMERA;
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();

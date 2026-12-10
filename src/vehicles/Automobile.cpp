@@ -1369,7 +1369,11 @@ CAutomobile::ProcessControl(void)
 			if(!IsAlarmOn())
 				ReduceHornCounter();
 		}else{
-			if(UsesSiren()){
+			if(UsesSiren()
+#ifdef PAD_TUNING
+			   && !CPad::bSirenDoubleClick
+#endif
+			   ){
 				if(Pads[0].bHornHistory[Pads[0].iCurrHornHistory]){
 					if(Pads[0].bHornHistory[(Pads[0].iCurrHornHistory+CPad::HORNHISTORY_SIZE-1) % CPad::HORNHISTORY_SIZE] &&
 					   Pads[0].bHornHistory[(Pads[0].iCurrHornHistory+CPad::HORNHISTORY_SIZE-2) % CPad::HORNHISTORY_SIZE])
@@ -1382,7 +1386,16 @@ CAutomobile::ProcessControl(void)
 					m_bSirenOrAlarm = !m_bSirenOrAlarm;
 				}else
 					m_nCarHornTimer = 0;
-			}else if(GetModelIndex() != MI_VOODOO && !CVehicle::bCheat3 && !carHasNitro){
+			}
+#ifdef PAD_TUNING
+			else if(UsesSiren()){
+				bool toggleSiren;
+				m_nCarHornTimer = CPad::SirenHornGesture(&toggleSiren) ? 1 : 0;
+				if(toggleSiren)
+					m_bSirenOrAlarm = !m_bSirenOrAlarm;
+			}
+#endif
+			else if(GetModelIndex() != MI_VOODOO && !CVehicle::bCheat3 && !carHasNitro){
 				if(!IsAlarmOn()){
 					if(Pads[0].GetHorn())
 						m_nCarHornTimer = 1;
