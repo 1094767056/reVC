@@ -1810,6 +1810,12 @@ initkeymap(void)
 	int min_keycode, max_keycode, keysyms_per_keycode;
 	KeySym *keymap, *origkeymap;
 
+	if (!display) {
+		// GLFW isn't on X11 (Wayland without XWayland): no physical-key map, but don't crash
+		fprintf(stderr, "reVC: no X11 display; keyboard input will not work\n");
+		return;
+	}
+
 	char *keyboardLang = setlocale (LC_CTYPE, NULL);
 	setlocale(LC_CTYPE, "");
 
@@ -1848,6 +1854,8 @@ initkeymap(void)
 void checkKeyPresses()
 {
 	Display *display = glfwGetX11Display();
+	if (!display)
+		return;
 	char keys[32];
 	XQueryKeymap(display, keys);
 	for (int i = 0; i < sizeof(keys); i++) {
@@ -1956,6 +1964,18 @@ main(int argc, char *argv[])
 
 #ifdef USE_CUSTOM_ALLOCATOR
 	InitMemoryMgr();
+#endif
+
+#if defined(GET_KEYBOARD_INPUT_FROM_X11) && defined(GLFW_PLATFORM_X11)
+	// GLFW 3.4+ picks Wayland on a Wayland session, but the keyboard code here reads X11
+	// directly (glfwGetX11Display), which then returns NULL and crashed the game; running
+	// with sudo only "fixed" it because sudo drops WAYLAND_DISPLAY. Ask for X11 (XWayland)
+	// whenever there is an X display. Must happen before librw's glfwInit().
+	{
+		const char *xdisplay = getenv("DISPLAY");
+		if (xdisplay && *xdisplay && glfwPlatformSupported(GLFW_PLATFORM_X11))
+			glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+	}
 #endif
 
 #if !defined(_WIN32) && !defined(__SWITCH__)
