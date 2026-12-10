@@ -18,6 +18,7 @@
 #include "Vehicle.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "DualSenseGame.h"
 
 CExplosion gaExplosion[NUM_EXPLOSIONS];
 
@@ -355,6 +356,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 		TheCamera.CamShake(0.6f, pos.x, pos.y, pos.z);
 		CPad::GetPad(0)->StartShake_Distance(300, 128, pos.x, pos.y, pos.z);
 	}
+	DualSenseGame_Explosion(type, pos.x, pos.y, pos.z);
 	return true;
 }
 

@@ -91,6 +91,7 @@ mysrand(unsigned int seed)
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 #include "frontendoption.h"
+#include "DualSenseGame.h"
 
 
 
@@ -629,6 +630,8 @@ bool LoadINISettings()
 	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * CIniFile::CarNumberMultiplier;
 #endif
 
+	DualSenseGame_LoadSettings();
+
 	return true;
 }
 
@@ -719,6 +722,7 @@ void SaveINISettings()
 		}
 	}
 #endif
+	DualSenseGame_SaveSettings();
 
 	ini.write(cfg);
 }
@@ -1173,6 +1177,8 @@ extern bool gbRenderWorld2;
 		DebugMenuAddCmd("Game", "Place Car on Road", PlaceOnRoad);
 		DebugMenuAddCmd("Game", "Switch car collision", SwitchCarCollision);
 		DebugMenuAddCmd("Game", "Toggle Comedy Controls", ToggleComedy);
+
+		DualSenseGame_DebugMenu();
 
 
 #ifdef MISSION_SWITCHER

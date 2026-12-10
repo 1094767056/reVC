@@ -1724,6 +1724,13 @@ cSampleManager::PreloadStreamedFile(tTrack nFile, uint8 nStream)
 		if(!stream->Open(PS2StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000))
 #endif
 			stream->Open(StreamedNameTable[nFile], IsThisTrackAt16KHz(nFile) ? 16000 : 32000);
+		// DualSenseFX: mission phone calls (MOB_xx) and the phone / pager ringtones play on the
+		// controller speaker when it's available (otherwise through OpenAL as usual)
+		{
+			bool phoneCall = nFile >= SFX_MISSION_MOB_01A && nFile <= SFX_MISSION_MOB_99A;
+			bool ringing = nFile == SFX_MISSION_MOBR1 || nFile == SFX_MISSION_PAGER;
+			stream->SetPadPhone(nStream != 0 && (phoneCall || ringing), ringing);
+		}
 		if ( !stream->Setup() )
 		{
 			stream->Close();

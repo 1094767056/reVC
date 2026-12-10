@@ -75,6 +75,7 @@
 #include "custompipes.h"
 #include "screendroplets.h"
 #include "VarConsole.h"
+#include "DualSenseGame.h"
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
 #endif
@@ -1558,6 +1559,8 @@ Idle(void *arg)
 	DMAudio.Service();
 	tbEndTimer("DMAudio.Service");
 
+	DualSenseGame_Update(false);
+
 	if(CGame::bDemoMode && CTimer::GetTimeInMilliseconds() > (3*60 + 30)*1000 && !CCutsceneMgr::IsCutsceneProcessing()){
 		WANT_TO_LOAD = false;
 		FrontEndMenuManager.m_bWantToRestart = true;
@@ -1713,6 +1716,7 @@ FrontendIdle(void)
 	CFont::InitPerFrame();
 	CPad::UpdatePads();
 	FrontEndMenuManager.Process();
+	DualSenseGame_Update(true);
 
 	if(RsGlobal.quit)
 		return;
@@ -1775,6 +1779,7 @@ AppEventHandler(RsEvent event, void *param)
 
 		case rsTERMINATE:
 		{
+			DualSenseGame_Shutdown();
 			CGame::FinalShutdown();
 
 			return rsEVENTPROCESSED;

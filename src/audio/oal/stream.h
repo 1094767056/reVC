@@ -4,6 +4,7 @@
 #ifdef AUDIO_OAL
 #include <AL/al.h>
 #include "crossplatform.h"
+#include <atomic>
 
 #define NUM_STREAMBUFFERS 8
 
@@ -144,6 +145,12 @@ public:
 	int32   m_nLoopCount;
 	
 	IDecoder *m_pSoundFile;
+
+	// DualSenseFX: phone calls go to the controller speaker instead of OpenAL
+	bool m_bPadPhone;                    // set by sampman: this stream plays a phone call
+	std::atomic<bool> m_bPadRouted;      // currently routed (OpenAL muted); read by the streaming thread
+	std::atomic<uint32> m_nPadGen;       // speaker generation for feeds (changes on seek)
+	void SetPadPhone(bool phone, bool ringing = false);
 
 	void BuffersShouldBeFilled(); // all
 	bool BufferShouldBeFilledAndQueued(std::pair<ALuint, ALuint>*); // two (left-right)

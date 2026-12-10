@@ -42,6 +42,7 @@ std::queue<std::pair<IDecoder*, void*>> gStreamsToClose;
 #endif
 
 #include "sampman.h"
+#include "DualSenseFX.h"
 
 #ifndef _WIN32
 #include "crossplatform.h"
@@ -1234,9 +1235,32 @@ CStream::CStream(ALuint *sources, ALuint (&buffers)[NUM_STREAMBUFFERS]) :
 	m_nVolume(0),
 	m_nPan(0),
 	m_nPosBeforeReset(0),
-	m_nLoopCount(1)
+	m_nLoopCount(1),
+	m_bPadPhone(false),
+	m_bPadRouted(false),
+	m_nPadGen(0)
 	
 {
+}
+
+// DualSenseFX: route this stream to the controller speaker (phone calls, ringing). Call after
+// Open() and before Setup()/Start(), so the speaker gets the audio from the start.
+void CStream::SetPadPhone(bool phone, bool ringing)
+{
+	bool wasRouted = m_bPadRouted;
+	if (wasRouted) {
+		DualSenseFX::SpeakerEnd(this);
+		m_bPadRouted = false;
+	}
+	m_bPadPhone = phone;
+	if (phone && DualSenseFX::SpeakerAvailable()) {
+		m_nPadGen = DualSenseFX::SpeakerBegin(this);
+		m_bPadRouted = true;
+		if (ringing)
+			DualSenseFX::SpeakerMarkRinging(this);   // the actuators buzz along with the ringtone
+	}
+	if (wasRouted || m_bPadRouted)
+		SetVolume(m_nVolume);   // mutes or restores the OpenAL sources
 }
 
 bool CStream::Open(const char* filename, uint32 overrideSampleRate)
@@ -1324,6 +1348,12 @@ CStream::~CStream()
 
 void CStream::Close()
 {
+	if (m_bPadRouted) {
+		DualSenseFX::SpeakerEnd(this);
+		m_bPadRouted = false;
+	}
+	m_bPadPhone = false;
+
 	if(!IsOpened()) return;
 
 #ifdef MULTITHREADED_AUDIO
@@ -1422,6 +1452,8 @@ void CStream::SetPause(bool bPause)
 			SetPlay(true);
 		m_bPaused = false;
 	}
+	if (m_bPadRouted)
+		DualSenseFX::SpeakerPlay(this, !bPause);
 }
 
 void CStream::SetPitch(float pitch)
@@ -1447,7 +1479,12 @@ void CStream::SetPosition(int i, float x, float y, float z)
 void CStream::SetVolume(uint32 nVol)
 {
 	m_nVolume = nVol;
-	SetGain(ALfloat(nVol) / MAX_VOLUME);
+	if (m_bPadRouted) {
+		// DualSenseFX: playing on the controller speaker; keep the volume there, silence OpenAL
+		DualSenseFX::SpeakerSetGain(this, ALfloat(nVol) / MAX_VOLUME);
+		SetGain(0.0f);
+	} else
+		SetGain(ALfloat(nVol) / MAX_VOLUME);
 }
 
 void CStream::SetPan(uint8 nPan)
@@ -1483,6 +1520,8 @@ void CStream::SetPosMS(uint32 nPos)
 		m_pSoundFile->Seek(nPos);
 	}	
 	ClearBuffers();
+	if (m_bPadRouted)
+		m_nPadGen = DualSenseFX::SpeakerFlush(this);   // drop audio decoded before the seek
 	
 	// adding to gStreamsToProcess not needed, someone always calls Start() / BuffersShouldBeFilled() after SetPosMS
 }
@@ -1526,11 +1565,21 @@ bool CStream::FillBuffer(ALuint *alBuffer)
 		return false;
 #endif
 
+	// DualSenseFX: read before decoding, so a seek during the decode makes this feed stale
+	bool padRouted = m_bPadRouted;
+	uint32 padGen = m_nPadGen;
+
 	uint32 size = m_pSoundFile->Decode(m_pBuffer);
 	if( size == 0 )
 		return false;
 
 	uint32 channelSize = size / m_pSoundFile->GetChannels();
+
+	if (padRouted) {
+		const int16 *left = (const int16*)m_pBuffer;
+		const int16 *right = m_pSoundFile->GetChannels() == 1 ? left : (const int16*)((uint8*)m_pBuffer + channelSize);
+		DualSenseFX::SpeakerFeed(this, padGen, left, right, (int)(channelSize / sizeof(int16)), (int)m_pSoundFile->GetSampleRate());
+	}
 	
 	alBufferData(alBuffer[0], AL_FORMAT_MONO16, m_pBuffer, channelSize, m_pSoundFile->GetSampleRate());
 	// TODO: use just one buffer if we play mono
@@ -1669,6 +1718,8 @@ void CStream::SetPlay(bool state)
 void CStream::Start()
 {
 	if ( !HasSource() ) return;
+	if (m_bPadRouted)
+		DualSenseFX::SpeakerPlay(this, true);
 	
 #ifdef MULTITHREADED_AUDIO
 	std::lock_guard<std::mutex> lock(m_mutex);
@@ -1680,6 +1731,8 @@ void CStream::Start()
 void CStream::Stop()
 {
 	if ( !HasSource() ) return;
+	if (m_bPadRouted)
+		DualSenseFX::SpeakerPlay(this, false);
 	SetPlay(false);
 }
 
@@ -1687,6 +1740,13 @@ void CStream::Update()
 {
 	if ( !IsOpened() )
 		return;
+
+	// DualSenseFX: the controller (or its audio) went away mid-call: back to OpenAL
+	if (m_bPadRouted && !DualSenseFX::SpeakerAvailable()) {
+		DualSenseFX::SpeakerEnd(this);
+		m_bPadRouted = false;
+		SetVolume(m_nVolume);
+	}
 	
 	if ( !HasSource() )
 		return;

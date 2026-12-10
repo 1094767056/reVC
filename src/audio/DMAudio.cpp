@@ -5,6 +5,7 @@
 #include "AudioManager.h"
 #include "AudioScriptObject.h"
 #include "sampman.h"
+#include "DualSenseGame.h"
 
 cDMAudio DMAudio;
 
@@ -251,6 +252,7 @@ void
 cDMAudio::PlayFrontEndSound(uint16 frontend, uint32 volume)
 {
 	AudioManager.PlayOneShot(AudioManager.m_nFrontEndEntity, frontend, (float)volume);
+	DualSenseGame_FrontEndSound(frontend);
 }
 
 void

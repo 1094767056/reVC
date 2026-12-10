@@ -25,6 +25,7 @@
 #include "Bike.h"
 #include "Glass.h"
 #include "SpecialFX.h"
+#include "DualSenseGame.h"
 
 uint16 nPlayerInComboMove;
 RpClump* flyingClumpTemp;
@@ -2187,6 +2188,9 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
 			damageMult *= 1.5f;
 		}
 	}
+	// DualSenseFX: the player's punch / kick / melee hit connected
+	if (IsPlayer())
+		DualSenseGame_PlayerMeleeHit((float)damageMult, fightingWithWeapon && m_curFightMove >= FIGHTMOVE_MELEE1);
 	victim->ReactToAttack(this);
 
 	// Mostly unused. if > 5, ANIM_HIT_BIGSTEP will be run, that's it.
