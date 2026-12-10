@@ -1,0 +1,194 @@
+# DualSenseFX for reVC: handoff notes
+
+Status as of 10 Dec 2026. Phases 1–3 are done and tested on Linux (ThinkStation, DualSense over USB, SDL 3.4.2).
+Phase 4a (HD haptics over USB audio) is written and compile-checked but **not yet tested on the pad**. Phase 4b (speaker) has not been started.
+
+## Goals and ground rules
+
+- PS5 DualSense support for reVC (GTA Vice City, PC build). Linux first; Windows and macOS later. The Nintendo Switch build is out of scope.
+- Keep it as close as possible to the original PC experience. Don't change save games, and don't make players change files they already have.
+- Game code only reports facts. The module merges them into one controller state and sends it at about 30 Hz.
+- If SDL or the pad is missing, or sending fails, the game runs exactly as before.
+
+## Build and run
+
+```
+./premake5 --with-librw gmake2
+cd build && make config=debug_linux-amd64-librw_gl3_glfw-oal
+```
+
+- The binary is `bin/linux-amd64-librw_gl3_glfw-oal/Debug/reVC`. Copy it into the game folder (or symlink it).
+- Also copy `gamefiles/` into the game folder, including the new `models/ps5btns.txd`.
+- `premake5.lua` links `dl` on Linux.
+- SDL is loaded at runtime with dlopen: SDL3 first, then SDL2 ≥ 2.0.16. GLFW still owns input.
+- Effects go out as the raw 47-byte DS5 effects block through `SDL_SendGamepadEffect` (SDL3) or `SDL_GameControllerSendEffect` (SDL2).
+- The SDL3 path is now in use (SDL 3.4.2). No udev rule was needed for USB; `utils/linux/70-dualsense.rules` is optional.
+
+## Files
+
+| File | Role |
+|---|---|
+| `src/extras/DualSenseFX.h/.cpp` | Core module with no game headers: SDL loader, `Facts`, `Settings`, the compositor (lightbar, LEDs, triggers, rumble), packet build and send |
+| `src/extras/DualSenseAudio.h/.cpp` | Phase 4: the controller's USB audio device through the same SDL (SDL3 audio stream / SDL2 audio device), haptics synth (cues + motor emulation) on channels 3–4. Internal to the module |
+| `src/extras/DualSenseGame.h/.cpp` | Game glue: `GatherFacts`, weapon and vehicle facts, settings load/save in `reVC.ini`, debug menu pages "DualSense" and "Pad controls" |
+| `src/core/Pad.h/.cpp` | `PAD_TUNING`: stick curve and deadzone, L2 aim-mode camera override, sprint latch, siren/horn gesture, auto-follow input |
+| `src/core/Cam.cpp` | Auto-follow in `Process_FollowPedWithMouse`; console aim camera distance 3.7 while L2 is held |
+| `src/peds/PlayerPed.cpp/.h`, `src/peds/Ped.cpp` | Pad lock-on (camera-relative targeting, D-pad target switching, re-target, body turn), pad turn-to-run |
+| `src/skel/glfw/glfw.cpp` | Trigger press point from the module, trigger depth, right-stick radial deadzone, analog pedals and two-stage throttle |
+| `src/core/ControllerConfig.cpp` | `MODERN_GAMEPAD_LAYOUT` defaults; prompt text built from the real binding (`GetPadButtonName`, `GetWideStringOfCommandKeys`) |
+| `src/core/Frontend.h/.cpp`, `MenuScreensCustom.cpp` | "Controller type" option on Options → Controls (DualSense icons via `LoadControllerButtonIcons`); centred "LABEL: VALUE" for that option |
+| `src/text/Text.cpp` | English fallbacks for missing GXT keys (`FEC_DS5`, `FEC_TYP`, …) |
+| `src/extras/debugmenu.cpp` | Debug menu on the pad: PS toggles, D-pad navigates, L1/R1 page, Cross selects, Circle goes back |
+| `src/core/main.cpp`, `re3.cpp`, `src/control/Script4.cpp` | Hooks: update/shutdown, ini load/save, debug menu, mission passed |
+| `src/vehicles/Automobile.cpp` | Siren double-click / horn hold gesture |
+| `src/weapons/WeaponEffects.cpp` | Coral and violet lock-on marker (`VICE_TARGET_COLOURS`) |
+| `gamefiles/models/ps5btns.txd` | DualSense button icons, generated from `ps3btns.txd` (monochrome face buttons, Create/Options glyphs) |
+
+The `config.h` defines are `PAD_TUNING`, `MODERN_GAMEPAD_LAYOUT`, `RIGHT_STICK_SNIPER_AIM`, `VICE_TARGET_COLOURS`, `TRIANGLE_AND_CIRCLE_BACK_BUTTON` and `CONTROLLER_TYPE_SETTING`.
+
+## What it does
+
+- **Lightbar.**
+  - Menus: a slow Vice City neon cycle (pink, coral, magenta, violet).
+  - Health: green, then amber, then red, pulsing below 25 HP. Health is scaled to 100 HP, so 200 max HP still reads full.
+  - Armour: an optional cyan glint.
+  - Wanted level of 2 or more: red/blue police flash, faster with more stars. Six stars: a strobe.
+  - Siren on: red/blue in police cars, red/white in ambulances, red/yellow in fire trucks. Taxis: yellow.
+  - Wasted: red fade. Busted: blue fade. Mission passed: gold flashes.
+  - Malibu Club interior (`CGame::currArea == AREA_MALIBU_CLUB`): disco lights at about 125 BPM. Low health and police lights still win over it.
+- **Player LEDs:** wanted stars, filled from the centre outwards (`0x04, 0x0A, 0x15, 0x1B, 0x1F`). In the club they ripple with the beat while you have no stars.
+- **Weapon triggers:** a per-class feel table (`gWeaponFeel`).
+  - Effect modes: 0x21 resistance, 0x25 click, 0x26 vibration, 0x05 off.
+  - Effects follow real events: a shot is detected when ammo drops, a melee hit when it connects. Also chainsaw rev, minigun spin, and a limp trigger on an empty clip.
+  - The game's fire press point is moved onto the trigger's click ("Fire at click").
+- **Vehicles:**
+  - Two-stage throttle: a light zone, then a wall (trigger zones `THROTTLE_WALL_START` 5 to `THROTTLE_WALL_END` 7), then full throttle.
+  - ABS pulse on the brake, scaled by pedal depth; landing bursts; skid and wheelspin rumble; siren tick.
+  - The game's own pad shake is played too. GLFW builds never played it before.
+- **Pad controls:**
+  - Modern layout. On foot: R2 fire, L2 lock-on, R1/L1 weapons, Square jump, Cross sprint, Circle phone/pick-up, Triangle enter/exit, L3 crouch, R3 look behind. In a car: R2 gas, L2 brake, Square radio, Cross handbrake, Circle drive-by, L3 horn (double-click for the siren), R3 sub-missions.
+  - Console-style lock-on while L2 is held: the console camera is used only while L2 is held on foot, then the PC camera's angles are rebuilt from its position. Cops are skipped at 0 stars.
+  - Look and aim sensitivity, response curve and deadzone settings.
+- **Auto-follow + stick turns Tommy** (pad only, PC camera):
+  - Tommy turns toward the left stick instead of strafing.
+  - The camera eases behind him after about 1 s with the right stick idle. Running back toward the camera never swings it.
+  - Holding fire, and for 0.6 s after, gives back PC strafing so hip-fire goes to the crosshair.
+
+All settings are saved immediately to `reVC.ini`, in the `[DualSense]` and `[PadTuning]` sections. The controller type is under `[Controller] Type`.
+
+## Gotchas (all of these cost real time)
+
+- **The PC camera turns Tommy every frame.** The end of `Process_FollowPedWithMouse` sets the player's heading to the camera. With the PC camera the player also uses `PlayerControl1stPersonRunAround` (strafing), and `CPed::CalculateNewVelocity` adds the sideways movement. All three are bypassed only when `CPlayerPed::UsePadTurnToRun()` is true.
+- **The cameras store their angle differently.** In `Process_FollowPed_Rotation` (console), `Beta` is the look direction. In `Process_FollowPedWithMouse` (PC), `Beta` is the direction from the player to the camera. `CGeneral::GetATanOfXY` returns 0..2π, so wrap it with `LimitRadianAngle`.
+- **`TheCamera.Orientation`** is `atan2(fwd.x, fwd.y)`, and a ped facing the camera has heading = −Orientation.
+- **Camera zoom comes from the save.** A save can make the console camera sit close; that's why it's forced to distance 3.7 while L2 is held.
+- **With gore on, lock-on stays on corpses.** Dead targets are released after 200 ms.
+- **Pointing a gun at a cop within 15 m gives 2 stars** (vanilla `ReactToPointGun`). That's why "auto-aim skips cops" exists.
+- **Vehicle pedals are 0–255,** inherited from PS2 pressure-sensitive buttons. The input merge must keep the larger value; it used to force 255.
+- **`GAMEPAD_MENU` is only defined for XINPUT and handheld builds.** Hence `CONTROLLER_TYPE_SETTING`. Without it, Linux showed Xbox prompts.
+- **The debug menu sets `PLAYERCONTROL_CAMERA` while it's open.** That disables pad-dependent features, so "Print status" can't show in-play state. Use "Log auto-follow (terminal)" for live logging.
+- **`PCTempJoyState` is cleared in `CPad::Update`.** Read raw pad input before then: see `CPad::UpdateCamFollowInput` and `ApplyPadAimMode`, both called from `UpdatePads`.
+- **`CText::Get` returns "KEY missing"** for unknown keys; fallbacks are in `Text.cpp`.
+
+## Tested vs not tested
+
+- **Tested in game:** lightbar, LEDs, weapon triggers and rumble, vehicle triggers and rumble, ABS, analog/two-stage throttle, siren gesture, emergency vehicle colours, lock-on and re-targeting, L2 camera, auto-follow and turn-to-run, Malibu Club lights, SDL3 path.
+- **Not confirmed:**
+  - The DualSense controller type icons in prompts, and the full set of prompts.
+  - Bluetooth: the effects packet differs over BT (CRC), and SDL should handle that.
+  - Windows and macOS builds.
+
+## Open items
+
+- **Proposed, waiting for a decision:**
+  - In vehicles, horn on Square (the siren double-click goes with it), D-pad right/left for next/previous radio station, no D-pad steering in cars.
+  - L3 would become free in cars.
+  - Players with saved bindings may need Options → Controls → Restore defaults.
+  - Previous station needs a look at the radio code (the mouse wheel already uses one).
+- The "Log auto-follow (terminal)" debug toggle can stay; it isn't saved.
+- The full gamepad menu (controller diagram page) is still not enabled on Linux, on purpose.
+
+## Phase 4a: HD haptics (written 10 Dec 2026, not tested on hardware)
+
+New file, so re-run `./premake5 --with-librw gmake2` before `make`.
+
+**Decisions taken:**
+- **Output:** one 4-channel, 48 kHz float stream on the controller's audio device, through the SDL the module already loads. No new dependency, and the same code should work on Windows (where the pad is a 4-channel WASAPI device). Channels 1–2 (speaker) are written as silence for now; channels 3–4 are the actuators.
+- **Finding the device:** the name contains "DualSense" or "Wireless Controller". Set `REVC_DUALSENSE_AUDIO=<substring>` to override. The device is only opened while a PS5 pad is connected and not on Bluetooth. It's looked for every 5 s and checked every 2 s; if it goes away, everything goes back to HID rumble.
+- **Fewer than 4 channels:** the device is *not* opened, because SDL would downmix the haptics into the speaker. The log explains how to switch the PipeWire card profile to 4.0.
+- **Rumble:** one or the other, never both. With the audio device open and "Rumble through haptics" on, all rumble values (weapons, vehicles, game shake) are rendered as actuator waveforms (motor emulation: left ≈ 45–70 Hz, right ≈ 140–200 Hz) and HID rumble bits stay off. Without audio, rumble works exactly as in Phase 3.
+- **Cues:** firearm shots (per class, panned toward the fire trigger), thrown, detonator, camera, melee hits, vehicle landings. Each replaces the matching rumble burst. Automatic weapons keep 35 % of their continuous buzz under the per-shot cues. The flamethrower and chainsaw stay on motor emulation only. Cues obey the existing "Weapon rumble" / "Vehicle rumble" switches.
+- **Latency:** 256-frame device buffer (~5 ms) plus the PipeWire quantum. Events are still detected at the 30 Hz tick, so up to 33 ms more.
+
+**Settings:** `[DualSense] Haptics`, `HapticsVolume` (0–200 %), `HapticRumble`. Debug menu (DualSense page): "HD haptics (USB)", "Haptics volume %", "Rumble through haptics", "Haptics test cue" + "Haptics: play test cue", "Haptics: list audio devices", "Haptics: HID release (test)". The existing "Test weapon (R2)" + "Test: one shot" also plays the weapon's cue.
+
+**Test plan (in this order):**
+1. Start with the pad on USB. The log should say `haptics: using "<name>" (4 ch, 48000 Hz)`. If it doesn't, run "Haptics: list audio devices" and check the pad's channel count. 2 ch means the PipeWire profile needs switching.
+2. Play test cues "test left", "test right" and "test sweep". Check that left and right aren't swapped and nothing comes out of the speaker. Check where the sweep feels strongest (that tells us how to tune the cue frequencies).
+3. **HID release:** fire a weapon with classic rumble first (or toggle "Rumble through haptics" off, fire, then on), then play a test cue. If the actuators stay silent after classic rumble, cycle "Haptics: HID release (test)" through 0 → 3 and replay. Note which mode works, and make it the default (`DefaultSettings().hidRelease`). Modes 2 and 3 may leave the motors running if they were on.
+4. In game: guns per class, melee, landings, skids/ABS/wheelspin/burning car (motor emulation), crash shake. Tune `gCues` and the `RUMBLE_*` constants in `DualSenseAudio.cpp`.
+5. Unplug and replug USB mid-game: haptics should close, rumble should fall back to HID, then haptics should come back. With Bluetooth there should be no audio attempt.
+
+**Not done yet:** engine rumble following RPM, footsteps, collisions and explosions as their own cues (they currently come through game shake → motor emulation), and moving event detection out of the 30 Hz tick.
+
+### Phase 4a status after the first hardware test (10 Dec 2026)
+
+- **Works:** SDL uses the **ALSA** driver directly and opens `DualSense Wireless Controller:USB Audio` with 4 channels. The PipeWire card profile doesn't matter in that case; the "off" profile keeps PipeWire from holding the device. The cues are felt. Left feeling like both sides is the pad's own coupling (`speaker-test -s 3` feels the same).
+- **Fixed:** SDL3's ALSA backend reports 2 channels until the device is opened, so direct backends are now opened to check the real count. Sound servers (PipeWire, PulseAudio) are still trusted, because they would silently downmix. The debug-menu cue labels were also off by one (the menu shows `strings[value − lowerBound]`).
+
+## Phase 4 round 2: more effects + phone calls on the pad speaker (written, not yet built)
+
+**New game hooks** (one line each, all unguarded like the existing ones):
+- `CPed::FightHitPed` (PedFight.cpp): `DualSenseGame_PlayerMeleeHit(damage, withWeapon)` when the attacker is the player. Fists, kicks and melee weapons all land here, not through `WEAPONSTATE_MELEE_MADECONTACT` (so hand fighting never buzzed). The old contact counter is now used for the chainsaw only.
+- `cDMAudio::PlayFrontEndSound` (DMAudio.cpp): `DualSenseGame_FrontEndSound(id)`. Menu move/select/back/fail/open, weapon/item/money/package pickups, `SOUND_PART_MISSION_COMPLETE`, race countdown.
+- `CExplosion::AddExplosion` (Explosion.cpp): `DualSenseGame_Explosion(type, pos)`. Vanilla `CPad::StartShake_Distance` does nothing unless the menu's Vibration option is on, and gives every blast within 70 m the same shake. Ours scales by size (molotov 0.35, grenade/rocket/barrel 0.8, car/boat/heli 1.0), falls off over 25–85 m, pans left/right relative to the camera, and mutes the game's own shake while it plays. Works with classic rumble too.
+- `cSampleManager::PreloadStreamedFile` + `CStream` (sampman_oal.cpp, oal/stream.h/.cpp): phone routing, see below.
+
+**New effects (module):**
+- **Punches/kicks:** `HC_PUNCH`, plus a trigger kick on the fire trigger even when unarmed. Melee weapons use `HC_MELEE_HIT`. Strength follows the damage dealt. Classic-rumble fallback included.
+- **Damage taken:** health+armour drop per frame → `HC_HURT`, strength from the amount, at most one every 120 ms (burning reads as pulses). Classic-rumble fallback included. Setting `DamageBuzz`.
+- **Engine buzz** (audio haptics only): a continuous layer with carrier frequency and level following "rpm" (position inside the current gear, so it drops on upshifts; revs freely with wheelspin / in the air). Per-kind table `gEngineFeel`: car light, diesel heavier, sport bike higher-pitched, **Freeway/Angel = strong V-twin "potato" lope**, scooter buzzy, boat rough, heli rotor thump, plane. Electric (`nEngineType 'E'`: RC toys, carts) has none. Settings `EngineBuzz`, `EngineStrength`.
+- **Menu buzz** (`MenuBuzz`) and **pickup / checkpoint / countdown buzz** (`PickupBuzz`): audio haptics only.
+- Cues can now be multi-hit (`repeat`, `spacing` in `gCues`). Overall haptic drive is up (×1.6 into a soft limiter), because the first test felt subtle.
+
+**Phone calls on the pad speaker (Phase 4b):**
+- Phone calls are mission audio `SFX_MISSION_MOB_01A..MOB_99A`, streamed on streams 1–2. At preload, `CStream::SetPadPhone(true)` routes such a stream if `SpeakerAvailable()` (haptics device open + `SpeakerPhone` on).
+- While routed: `FillBuffer` hands each decoded block to `DualSenseFX::SpeakerFeed`, which resamples to 48 kHz into a mono ring and plays it on channels 1–2. The OpenAL gain is held at 0, and the game's mission volume goes to the speaker gain instead. Start/Stop/SetPause gate playback, so preloaded audio waits. `SetPosMS` flushes the ring and bumps a generation number, so blocks decoded before a seek are dropped. If the pad goes away mid-call, `CStream::Update` un-routes and OpenAL plays again. Script timing still follows the OpenAL stream, which keeps playing silently.
+- The pad's own speaker is switched on through the HID packet: speaker volume (`enableBits1` 0x20) and output path in the audio-control byte (`enableBits1` 0x80, bits 4–5 of byte 7). It's sent when the device opens and on settings changes. **Not confirmed:** the path values (0 headphones, 1 mono headphones, 2 headphones + speaker, 3 speaker) and the volume scale. Debug: "Speaker: test tone", "Speaker: pad volume byte (test)", "Speaker: output path (test)".
+
+**Test plan for round 2:**
+1. "Speaker: test tone": a beep from the pad speaker. If silent, try other "output path" values and a higher "pad volume byte".
+2. A mission phone call (or replay one): the voice should come from the pad, not the PC speakers, and pausing should pause it.
+3. Punch someone unarmed, then with a bat. Get hurt (fall, get shot).
+4. Drive a car, a truck, then the Freeway/Angel, a PCJ and a Faggio. Idle vs revving vs upshifts.
+5. "Test: explosion (full)", then real explosions near and far, left and right, with the menu Vibration option both on and off.
+6. Menus: moving, selecting, backing out. Pick up a weapon, money, health.
+
+### Round 2 feedback (10 Dec 2026)
+
+- **Phone calls on the pad speaker work** and sound great. The HID speaker defaults (path 3, volume byte 100) are fine.
+- **Vehicle buzz numbed the hands** after a short drive. Changes:
+  - The ×1.6 drive (`CUE_GAIN`) now applies to one-shot cues only. Continuous layers (engine, motor emulation of skids/wheelspin/game shake, ring vibration) are back at 1.0.
+  - `gEngineFeel` amplitudes are about 40 % lower.
+  - **Adaptation:** `gEngineFresh` decays with τ = 2.5 s to `ENGINE_SETTLED` (45 %) while cruising. Throttle, rev and gear changes refresh it, and getting in starts at full. Net effect: idle car ≈ 40 % of the first version, settled ≈ 18 %.
+- **Ringing on the pad:** `mobring` (`SFX_MISSION_MOBR1`) and `pagring` (`SFX_MISSION_PAGER`) are mission audio too, so they're routed like calls (`SetPadPhone(…, ringing)`). With `RingBuzz` on, the actuators vibrate at 170 Hz following the ringtone's loudness (an envelope follower on the routed source), so the buzz is in sync even when the script repeats the ring. No pad means no routing, and the ring plays through OpenAL as before.
+
+### Round 3 (10 Dec 2026)
+
+- **Engine buzz strength 20 % feels right** (felt, doesn't numb the hands). That's now the default.
+- **ALSA "underrun occurred" spam while sitting in a car:** the 256-frame device buffer (~5 ms) was too small for direct ALSA once the engine layer kept the stream busy. Now 512 frames (~11 ms); `REVC_DUALSENSE_AUDIO_FRAMES=<64..8192>` overrides, and the "using …" log line shows the value. The mixer costs about 1 % of a core (about 2 % at -O0), so it was buffering, not CPU. Decaying mixer states are snapped to 0 below 1e-6, to stay out of denormal floats.
+
+## Phase 4 plan (agreed)
+
+The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.
+
+- **Audio device over USB:** the DualSense appears as a USB audio card. `aplay -l` here shows *card 2: DualSense Wireless Controller USB Audio*. It is 4 channels at 48 kHz: channels 1–2 are the speaker/headset and 3–4 drive the left/right haptic actuators. This only works over USB; Bluetooth haptics use a different, undocumented path.
+- **Haptics ideas:** short waveforms per event (gunshots per weapon class, footsteps or landings, engine rumble following RPM, collisions, explosions). They would be generated or picked in the module and written to channels 3–4.
+  - Open question: whether to keep the classic rumble (motor emulation) as a fallback when the audio device is missing, or run both.
+- **Speaker ideas:** police radio or scanner chatter when wanted, pedestrians very close to the player, phone calls (Circle answers the phone). This needs hooks in the audio code (OpenAL, `AUDIO_OAL`) to route chosen sounds to a second output.
+- **Approach to decide first:**
+  1. Open a separate output on the DualSense card: SDL audio (already loaded), ALSA, or a second OpenAL device.
+  2. Find it by name.
+  3. Keep the latency low.
+  4. Fail gracefully (no device means no Phase 4 effects).
+  5. Add settings for haptics volume and speaker routing, in the same ini and debug menu pattern.
