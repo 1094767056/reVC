@@ -727,7 +727,7 @@ public:
 	bool m_bAttemptingMissionRetry;
 #endif
 
-#ifdef GAMEPAD_MENU
+#ifdef CONTROLLER_TYPE_SETTING
 	enum
 	{
 		CONTROLLER_DUALSHOCK2 = 0,
@@ -736,9 +736,11 @@ public:
 		CONTROLLER_XBOX360,
 		CONTROLLER_XBOXONE,
 		CONTROLLER_NINTENDO_SWITCH,
+		CONTROLLER_DUALSENSE,	// added last so saved settings keep their meaning
 	};
 
 	int8 m_PrefsControllerType;
+	static void LoadControllerButtonIcons(int8 type);
 #endif
 	enum LANGUAGE
 	{

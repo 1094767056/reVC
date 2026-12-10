@@ -96,7 +96,7 @@
 	#define INVERT_PAD_SELECTOR
 #endif
 
-#ifdef GAMEPAD_MENU
+#ifdef CONTROLLER_TYPE_SETTING
 	#define SELECT_CONTROLLER_TYPE  MENUACTION_CFO_SELECT, "FEC_TYP", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsControllerType, "Controller", "Type", controllerTypes, ARRAY_SIZE(controllerTypes), false, ControllerTypeAfterChange) }, 0, 0, MENUALIGN_LEFT,
 #else
 	#define SELECT_CONTROLLER_TYPE
@@ -379,11 +379,15 @@ void DetectJoystickGoBack() {
 }
 #endif
 
-#ifdef GAMEPAD_MENU
-const char* controllerTypes[] = { "FEC_DS2", "FEC_DS3", "FEC_DS4", "FEC_360", "FEC_ONE", "FEC_NSW" };
+#ifdef CONTROLLER_TYPE_SETTING
+const char* controllerTypes[] = { "FEC_DS2", "FEC_DS3", "FEC_DS4", "FEC_360", "FEC_ONE", "FEC_NSW", "FEC_DS5" };
 void ControllerTypeAfterChange(int8 before, int8 after)
 {
+#ifdef GAMEPAD_MENU
 	FrontEndMenuManager.LoadController(after);
+#else
+	CMenuManager::LoadControllerButtonIcons(after);
+#endif
 }
 #endif
 
@@ -627,6 +631,9 @@ CMenuScreenCustom aScreens[] = {
 #endif
 #ifdef GAMEPAD_MENU
 		MENUACTION_CHANGEMENU,	"FET_AGS", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS}, 0, 0, MENUALIGN_CENTER,
+#elif defined(CONTROLLER_TYPE_SETTING)
+		// no full gamepad menu on this platform: just the controller type (prompt icons / names)
+		MENUACTION_CFO_SELECT, "FEC_TYP", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsControllerType, "Controller", "Type", controllerTypes, ARRAY_SIZE(controllerTypes), false, ControllerTypeAfterChange) }, 0, 0, MENUALIGN_CENTER,
 #endif
 #ifdef DETECT_JOYSTICK_MENU
 		MENUACTION_CHANGEMENU,	"FEC_JOD", {nil, SAVESLOT_NONE, MENUPAGE_DETECT_JOYSTICK}, 0, 0, MENUALIGN_CENTER,

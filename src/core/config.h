@@ -359,6 +359,10 @@ enum Config {
 #define WALLCLIMB_CHEAT
 #define REGISTER_START_BUTTON
 #define BIND_VEHICLE_FIREWEAPON // Adds ability to rebind fire key for 'in vehicle' controls
+#define VICE_TARGET_COLOURS // lock-on marker in coral + violet instead of pink + blue
+#define PAD_TUNING // right stick radial deadzone + response curve, look/aim sensitivity, L3/toggle sprint, pad auto-aim
+#define RIGHT_STICK_SNIPER_AIM // sniper/rocket/M4/Ruger/camera first-person aim follows the right stick (left still works)
+#define MODERN_GAMEPAD_LAYOUT // default pad bindings: R2 fire/gas, L2 aim/brake, R1/L1 cycle weapons (GL3/GLFW builds)
 #define BUTTON_ICONS // use textures to show controller buttons
 
 // Hud, frontend and radar
@@ -374,12 +378,15 @@ enum Config {
 #	if defined(XINPUT) || defined(GTA_HANDHELD)
 #		define GAMEPAD_MENU		// Add gamepad menu
 #	endif
-#	define TRIANGLE_BACK_BUTTON
+#	define TRIANGLE_AND_CIRCLE_BACK_BUTTON // pad: both Triangle and Circle go back in menus
 //#	define CIRCLE_BACK_BUTTON
 #define LEGACY_MENU_OPTIONS			// i.e. frame sync(vsync)
 #define MUCH_SHORTER_OUTRO_SCREEN
 // #define XBOX_MESSAGE_SCREEN			// Blue background, no "saved successfully press OK" screen etc.
 #define CUSTOM_FRONTEND_OPTIONS
+#if defined(GAMEPAD_MENU) || (defined(PAD_TUNING) && defined(CUSTOM_FRONTEND_OPTIONS))
+#define CONTROLLER_TYPE_SETTING // "Controller type" (button icons and names) also without the full gamepad menu
+#endif
 
 #	ifdef CUSTOM_FRONTEND_OPTIONS
 #		define GRAPHICS_MENU_OPTIONS // otherwise Display settings will be scrollable

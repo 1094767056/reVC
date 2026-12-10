@@ -132,6 +132,28 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
+	if (!result) {
+		// Strings added by this build that aren't in the .gxt files
+		static const struct { const char *key; const char *text; } extra[] = {
+			{ "FEC_DS5", "DUALSENSE" },
+			// only used if the .gxt lacks them (the Linux build had no controller type option)
+			{ "FEC_TYP", "CONTROLLER TYPE" },
+			{ "FEC_DS2", "DUALSHOCK 2" },
+			{ "FEC_DS3", "DUALSHOCK 3" },
+			{ "FEC_DS4", "DUALSHOCK 4" },
+			{ "FEC_360", "XBOX 360" },
+			{ "FEC_ONE", "XBOX ONE" },
+			{ "FEC_NSW", "NINTENDO SWITCH" },
+		};
+		static wchar buf[ARRAY_SIZE(extra)][32];
+		for (int i = 0; i < (int)ARRAY_SIZE(extra); i++)
+			if (strcmp(key, extra[i].key) == 0) {
+				if (buf[i][0] == 0)
+					for (int c = 0; c < 31 && extra[i].text[c]; c++)
+						buf[i][c] = extra[i].text[c];
+				return buf[i];
+			}
+	}
 	return outstr;
 }
 

@@ -91,7 +91,10 @@ int GetOptionCount(int screen)
 #define MINUS_SCROLL_OFFSET
 #endif
 
-#ifdef TRIANGLE_BACK_BUTTON
+#ifdef TRIANGLE_AND_CIRCLE_BACK_BUTTON
+#define GetBackJustUp GetCircleOrTriangleJustUp
+#define GetBackJustDown GetCircleOrTriangleJustDown
+#elif defined(TRIANGLE_BACK_BUTTON)
 #define GetBackJustUp GetTriangleJustUp
 #define GetBackJustDown GetTriangleJustDown
 #elif defined(CIRCLE_BACK_BUTTON)
@@ -539,7 +542,7 @@ CMenuManager::CMenuManager()
 	m_PrefsIslandLoading = ISLAND_LOADING_LOW;
 #endif
 
-#ifdef GAMEPAD_MENU
+#ifdef CONTROLLER_TYPE_SETTING
 #ifdef __SWITCH__
 	m_PrefsControllerType = CONTROLLER_NINTENDO_SWITCH;
 #else
@@ -1377,6 +1380,29 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 #endif
 				}
 
+#ifdef CONTROLLER_TYPE_SETTING
+				// Centred pages (like Controls) have no room for a right-aligned value; show
+				// "LABEL: VALUE" as one centred line instead, like "STANDARD CONTROLS" does.
+				static wchar inlineOptionText[128];
+				bool inlineOptionValue = false;
+				if (rightText && leftText && aScreens[m_nCurrScreen].m_aEntries[i].m_Align == MENUALIGN_CENTER &&
+				    aScreens[m_nCurrScreen].m_aEntries[i].m_Action == MENUACTION_CFO_SELECT) {
+					int n = 0;
+					for (wchar *c = leftText; *c && n < 96; c++)
+						inlineOptionText[n++] = *c;
+					while (n > 0 && (inlineOptionText[n-1] == ' ' || inlineOptionText[n-1] == ':'))
+						n--;
+					inlineOptionText[n++] = ':';
+					inlineOptionText[n++] = ' ';
+					for (wchar *c = rightText; *c && n < 126; c++)
+						inlineOptionText[n++] = *c;
+					inlineOptionText[n] = 0;
+					leftText = inlineOptionText;
+					rightText = nil;
+					inlineOptionValue = true;
+				}
+#endif
+
 				// Highlight trapezoid
 				if (activeScreen && i == m_nCurrOption && itemsAreSelectable && section == 0) {
 
@@ -1388,6 +1414,10 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 					CFont::SetScale(BIGTEXT_X_SCALE, BIGTEXT_Y_SCALE);
 					
 					wchar *curOptionName = TheText.Get(aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_EntryName);
+#ifdef CONTROLLER_TYPE_SETTING
+					if (inlineOptionValue)
+						curOptionName = leftText;
+#endif
 					float curOptionWidth = CFont::GetStringWidth(curOptionName, true);
 
 					if (CFont::Details.centre) {
@@ -3062,6 +3092,8 @@ CMenuManager::LoadAllTextures()
 		CTxdStore::PopCurrentTxd();
 #ifdef GAMEPAD_MENU
 		LoadController(m_PrefsControllerType);
+#elif defined(CONTROLLER_TYPE_SETTING)
+		LoadControllerButtonIcons(m_PrefsControllerType);
 #endif
 		CStreaming::IHaveUsedStreamingMemory();
 	}
@@ -5983,6 +6015,7 @@ const char* controllerTypesPaths[] = {
 	"MODELS/FRONTEND_X360.TXD",
 	"MODELS/FRONTEND_XONE.TXD",
 	"MODELS/FRONTEND_NSW.TXD",
+	"MODELS/FRONTEND_DS4.TXD",	// DualSense: same layout picture as the DualShock 4
 };
 
 void
@@ -6047,6 +6080,7 @@ CMenuManager::PrintController(void)
 	switch (m_PrefsControllerType)
 	{
 	case CONTROLLER_DUALSHOCK4:
+	case CONTROLLER_DUALSENSE:
 		TEXT_L1_Y += 7.0f;
 		TEXT_L1_Y_VEH = TEXT_L1_Y;
 		TEXT_R1_Y += 7.0f;
@@ -6687,20 +6721,7 @@ CMenuManager::PrintController(void)
 void
 CMenuManager::LoadController(int8 type)
 {
-	switch (type)
-	{
-	case CONTROLLER_DUALSHOCK2:
-	case CONTROLLER_DUALSHOCK3:
-	case CONTROLLER_DUALSHOCK4:
-		CFont::LoadButtons("MODELS/PS3BTNS.TXD");
-		break;
-	case CONTROLLER_NINTENDO_SWITCH:
-		CFont::LoadButtons("MODELS/NSWBTNS.TXD");
-		break;
-	default:
-		CFont::LoadButtons("MODELS/X360BTNS.TXD");
-		break;
-	}
+	LoadControllerButtonIcons(type);
 
 	// Unload current textures
 	for (int i = MENUSPRITE_CONTROLLER; i <= MENUSPRITE_ARROWS4; i++)
@@ -6742,6 +6763,36 @@ CMenuManager::LoadController(int8 type)
 	}
 }
 #endif // GAMEPAD_MENU
+
+#ifdef CONTROLLER_TYPE_SETTING
+// Button icons used in help texts / prompts for the chosen controller type
+void
+CMenuManager::LoadControllerButtonIcons(int8 type)
+{
+	switch (type)
+	{
+	case CONTROLLER_DUALSHOCK2:
+	case CONTROLLER_DUALSHOCK3:
+	case CONTROLLER_DUALSHOCK4:
+		CFont::LoadButtons("MODELS/PS3BTNS.TXD");
+		break;
+	case CONTROLLER_DUALSENSE:
+		// monochrome DualSense symbols; fall back to the PlayStation set if the file isn't installed
+		if (int file = CFileMgr::OpenFile("MODELS/PS5BTNS.TXD")) {
+			CFileMgr::CloseFile(file);
+			CFont::LoadButtons("MODELS/PS5BTNS.TXD");
+		} else
+			CFont::LoadButtons("MODELS/PS3BTNS.TXD");
+		break;
+	case CONTROLLER_NINTENDO_SWITCH:
+		CFont::LoadButtons("MODELS/NSWBTNS.TXD");
+		break;
+	default:
+		CFont::LoadButtons("MODELS/X360BTNS.TXD");
+		break;
+	}
+}
+#endif
 
 #undef GetBackJustUp
 #undef GetBackJustDown
