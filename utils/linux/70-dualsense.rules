@@ -1,0 +1,17 @@
+# Sony DualSense / DualSense Edge: give the logged-in user access to the raw
+# HID device, which SDL needs for lightbar, player LEDs and adaptive triggers.
+# (The kernel hid-playstation driver alone cannot do triggers.)
+#
+# Check first:  ls -l /dev/hidraw*   (Steam's steam-devices package may already cover this)
+# Install:
+#   sudo cp utils/linux/70-dualsense.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   then unplug and replug the controller.
+
+# USB
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0ce6", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0df2", MODE="0660", TAG+="uaccess"
+
+# Bluetooth
+KERNEL=="hidraw*", KERNELS=="*054C:0CE6*", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:0DF2*", MODE="0660", TAG+="uaccess"

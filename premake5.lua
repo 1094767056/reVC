@@ -595,6 +595,10 @@ project "reVC"
 
 	filter "platforms:linux*oal"
 		links { "openal", "mpg123", "pthread" }
+
+	-- DualSenseFX loads SDL3/SDL2 at runtime with dlopen (no SDL link dependency)
+	filter "platforms:linux*"
+		links { "dl" }
 		
 	filter "platforms:bsd*oal"
 		links { "openal", "mpg123", "pthread" }

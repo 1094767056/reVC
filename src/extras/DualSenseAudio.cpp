@@ -1,0 +1,996 @@
+// DualSenseFX Phase 4: HD haptics through the DualSense's USB audio device.
+// See DualSenseAudio.h. No game headers on purpose.
+
+#include "DualSenseAudio.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <math.h>
+#include <atomic>
+#include <mutex>
+
+namespace DualSenseFX
+{
+namespace Audio
+{
+
+#define DALOG(...) do { printf("[DualSenseFX] " __VA_ARGS__); printf("\n"); fflush(stdout); } while(0)
+
+// =====================================================================
+// SDL audio bindings (resolved through the DualSenseFX loader)
+// =====================================================================
+
+static const uint32_t INIT_AUDIO = 0x00000010u;   // SDL_INIT_AUDIO (same in SDL2 and SDL3)
+static const int RATE = 48000;
+static const int CHANNELS = 4;
+static const int FRAME_BYTES = CHANNELS * (int)sizeof(float);
+static const int BLOCK_FRAMES = 256;               // internal render block
+static const int DEFAULT_DEVICE_FRAMES = 512;      // device buffer, ~10.7 ms. 256 underran on direct ALSA
+static int gDeviceFrames = DEFAULT_DEVICE_FRAMES;  // REVC_DUALSENSE_AUDIO_FRAMES=<n> overrides
+
+// SDL3
+struct Spec3 { int32_t format; int channels; int freq; };      // SDL_AudioSpec
+static const int32_t SDL3_AUDIO_F32 = 0x8120;                 // SDL_AUDIO_F32LE
+typedef void (*Callback3)(void *userdata, void *stream, int additional, int total);
+typedef bool (*PFN3_InitSubSystem)(uint32_t);
+typedef void (*PFN_QuitSubSystem)(uint32_t);
+typedef void (*PFN_free)(void *);
+typedef uint32_t *(*PFN3_GetAudioPlaybackDevices)(int *);
+typedef const char *(*PFN3_GetAudioDeviceName)(uint32_t);
+typedef bool (*PFN3_GetAudioDeviceFormat)(uint32_t, Spec3 *, int *);
+typedef void *(*PFN3_OpenAudioDeviceStream)(uint32_t, const Spec3 *, Callback3, void *);
+typedef bool (*PFN3_ResumeAudioStreamDevice)(void *);
+typedef bool (*PFN3_PutAudioStreamData)(void *, const void *, int);
+typedef void (*PFN3_DestroyAudioStream)(void *);
+typedef uint32_t (*PFN3_GetAudioStreamDevice)(void *);
+typedef const char *(*PFN_GetCurrentAudioDriver)(void);       // same in SDL2 and SDL3
+
+// SDL2
+struct Spec2
+{
+	int freq;
+	uint16_t format;
+	uint8_t channels;
+	uint8_t silence;
+	uint16_t samples;
+	uint16_t padding;
+	uint32_t size;
+	void (*callback)(void *userdata, uint8_t *stream, int len);
+	void *userdata;
+};
+static const uint16_t SDL2_AUDIO_F32 = 0x8120;                // AUDIO_F32LSB
+typedef int (*PFN2_InitSubSystem)(uint32_t);
+typedef int (*PFN2_GetNumAudioDevices)(int);
+typedef const char *(*PFN2_GetAudioDeviceName)(int, int);
+typedef int (*PFN2_GetAudioDeviceSpec)(int, int, Spec2 *);    // 2.0.16+
+typedef uint32_t (*PFN2_OpenAudioDevice)(const char *, int, const Spec2 *, Spec2 *, int);
+typedef void (*PFN2_PauseAudioDevice)(uint32_t, int);
+typedef void (*PFN2_CloseAudioDevice)(uint32_t);
+typedef int (*PFN2_GetAudioDeviceStatus)(uint32_t);
+
+static bool gBound = false;
+static bool gInitDone = false;
+static bool gInitFailed = false;
+
+static PFN_QuitSubSystem QuitSubSystem;
+static PFN_free Free;
+static PFN3_InitSubSystem Init3;
+static PFN3_GetAudioPlaybackDevices GetPlaybackDevices3;
+static PFN3_GetAudioDeviceName GetDeviceName3;
+static PFN3_GetAudioDeviceFormat GetDeviceFormat3;
+static PFN3_OpenAudioDeviceStream OpenDeviceStream3;
+static PFN3_ResumeAudioStreamDevice ResumeStreamDevice3;
+static PFN3_PutAudioStreamData PutStreamData3;
+static PFN3_DestroyAudioStream DestroyStream3;
+static PFN3_GetAudioStreamDevice GetStreamDevice3;
+static PFN_GetCurrentAudioDriver GetCurrentDriver;
+static PFN2_InitSubSystem Init2;
+static PFN2_GetNumAudioDevices GetNumDevices2;
+static PFN2_GetAudioDeviceName GetDeviceName2;
+static PFN2_GetAudioDeviceSpec GetDeviceSpec2;
+static PFN2_OpenAudioDevice OpenDevice2;
+static PFN2_PauseAudioDevice PauseDevice2;
+static PFN2_CloseAudioDevice CloseDevice2;
+static PFN2_GetAudioDeviceStatus GetDeviceStatus2;
+
+#define ASYM(var, name) var = (decltype(var))detail::SdlSym(name)
+
+static bool
+Bind()
+{
+	if(gBound) return true;
+	int major = detail::SdlMajor();
+	if(major == 0) return false;
+	ASYM(QuitSubSystem, "SDL_QuitSubSystem");
+	ASYM(Free, "SDL_free");
+	ASYM(GetCurrentDriver, "SDL_GetCurrentAudioDriver");   // optional, for logs and probing
+	if(major == 3) {
+		ASYM(GetStreamDevice3, "SDL_GetAudioStreamDevice"); // optional
+		ASYM(Init3, "SDL_InitSubSystem");
+		ASYM(GetPlaybackDevices3, "SDL_GetAudioPlaybackDevices");
+		ASYM(GetDeviceName3, "SDL_GetAudioDeviceName");
+		ASYM(GetDeviceFormat3, "SDL_GetAudioDeviceFormat");
+		ASYM(OpenDeviceStream3, "SDL_OpenAudioDeviceStream");
+		ASYM(ResumeStreamDevice3, "SDL_ResumeAudioStreamDevice");
+		ASYM(PutStreamData3, "SDL_PutAudioStreamData");
+		ASYM(DestroyStream3, "SDL_DestroyAudioStream");
+		gBound = QuitSubSystem && Free && Init3 && GetPlaybackDevices3 && GetDeviceName3 && GetDeviceFormat3 &&
+		         OpenDeviceStream3 && ResumeStreamDevice3 && PutStreamData3 && DestroyStream3;
+	} else {
+		ASYM(Init2, "SDL_InitSubSystem");
+		ASYM(GetNumDevices2, "SDL_GetNumAudioDevices");
+		ASYM(GetDeviceName2, "SDL_GetAudioDeviceName");
+		ASYM(GetDeviceSpec2, "SDL_GetAudioDeviceSpec");   // optional (2.0.16+)
+		ASYM(OpenDevice2, "SDL_OpenAudioDevice");
+		ASYM(PauseDevice2, "SDL_PauseAudioDevice");
+		ASYM(CloseDevice2, "SDL_CloseAudioDevice");
+		ASYM(GetDeviceStatus2, "SDL_GetAudioDeviceStatus");
+		gBound = QuitSubSystem && Init2 && GetNumDevices2 && GetDeviceName2 && OpenDevice2 && PauseDevice2 &&
+		         CloseDevice2 && GetDeviceStatus2;
+	}
+	if(!gBound) DALOG("haptics: this SDL has no usable audio API");
+	return gBound;
+}
+
+static bool
+InitAudio()
+{
+	if(gInitDone) return true;
+	if(gInitFailed || !Bind()) return false;
+	// Small device buffer: haptics are felt, so latency matters more than for sound. Too small
+	// underruns (ALSA "underrun occurred" spam) when the game is busy; 512 is a safe default.
+	const char *envFrames = getenv("REVC_DUALSENSE_AUDIO_FRAMES");
+	if(envFrames && atoi(envFrames) >= 64 && atoi(envFrames) <= 8192) gDeviceFrames = atoi(envFrames);
+	char frames[16];
+	snprintf(frames, sizeof(frames), "%d", gDeviceFrames);
+	detail::SdlSetHint("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", frames);
+	detail::SdlSetHint("SDL_AUDIO_DEVICE_STREAM_NAME", "DualSense haptics");
+	detail::SdlSetHint("SDL_AUDIO_DEVICE_APP_NAME", "reVC");
+	bool ok = detail::SdlMajor() == 3 ? Init3(INIT_AUDIO) : Init2(INIT_AUDIO) == 0;
+	if(!ok) {
+		gInitFailed = true;
+		DALOG("haptics: SDL audio init failed: %s", detail::SdlError());
+		return false;
+	}
+	gInitDone = true;
+	const char *drv = GetCurrentDriver ? GetCurrentDriver() : nullptr;
+	DALOG("haptics: SDL audio driver \"%s\"", drv ? drv : "?");
+	return true;
+}
+
+// With a sound server (PipeWire, PulseAudio) the device's channel count is reported
+// before opening, and opening always "succeeds" with 4 channels because the server
+// downmixes. Direct backends (ALSA, WASAPI, CoreAudio...) are the other way round: the
+// count may just be a default until the device is opened, and opening tells the truth.
+static bool
+ServerMixes()
+{
+	const char *drv = GetCurrentDriver ? GetCurrentDriver() : nullptr;
+	return drv && (strcmp(drv, "pipewire") == 0 || strcmp(drv, "pulseaudio") == 0);
+}
+
+// =====================================================================
+// Mixer (runs on SDL's audio thread)
+// =====================================================================
+
+static const int MAX_VOICES = 24;
+static const int MAX_PENDING = 48;
+static const float TWO_PI = 6.28318531f;
+static const float FADE_S = 0.004f;          // fade at the hard end of a cue
+static const float CUE_GAIN = 1.6f;          // one-shot cues only; continuous layers stay at 1.0 (numb hands)
+
+struct Voice
+{
+	bool on;
+	float t, dur;          // t < 0: still waiting for its delay
+	float freq, fmul;      // current Hz, per-sample multiplier (exponential sweep)
+	float phase;
+	float amp, attack, decay, noise;
+	float gl, gr;
+	float lp;              // noise low-pass state
+};
+
+struct Pending
+{
+	Shape s;
+	float strength, pan, delay;
+};
+
+static Voice gVoices[MAX_VOICES];
+static uint32_t gRng = 0x12345678u;
+
+// game thread -> audio thread
+static std::mutex gPendingLock;
+static Pending gPending[MAX_PENDING];
+static int gPendingCount = 0;
+static std::atomic<float> gVolume(1.0f);
+static std::atomic<float> gRumbleLow(0.0f), gRumbleHigh(0.0f);
+static std::atomic<bool> gStopAll(false);
+
+// motor emulation state (audio thread only)
+static float gRumLowSm = 0.0f, gRumHighSm = 0.0f;
+static float gRumLowPh = 0.0f, gRumHighPh = 0.0f;
+
+// Motor emulation tuning. The actuators are voice coils: below ~40 Hz they do
+// little, around 80-250 Hz they're strongest. Eccentric motors speed up (and
+// get higher-pitched) with power, so pitch follows the level a little.
+static const float RUMBLE_LOW_HZ_MIN = 45.0f, RUMBLE_LOW_HZ_MAX = 70.0f;
+static const float RUMBLE_HIGH_HZ_MIN = 140.0f, RUMBLE_HIGH_HZ_MAX = 200.0f;
+static const float RUMBLE_GAIN = 0.75f;
+static const float RUMBLE_CROSS = 0.3f;     // how much of each motor the other side feels
+static const float RUMBLE_SMOOTH_S = 0.015f;
+
+// engine layer: target (game thread, under gPendingLock) and smoothed state (audio thread)
+static Engine gEngineTarget = { 0, 50, 0, 10, 0.5f, 0 };
+static float gEngAmp = 0.0f, gEngHz = 50.0f;
+static float gEngPh = 0.0f, gEngLopePh = 0.0f, gEngLp = 0.0f;
+static const float ENGINE_AMP_SMOOTH_S = 0.06f;
+static const float ENGINE_HZ_SMOOTH_S = 0.08f;
+
+// ---- controller speaker ----
+// Mono ring buffer at 48 kHz. Producer (streaming thread or main thread) and the
+// audio thread both lock gSpkLock; copies are short.
+static const int SPK_RING = RATE * 20;      // 20 s: streams decode well ahead of playback
+static std::mutex gSpkLock;
+static float *gSpkRing = nullptr;
+static int gSpkRead = 0, gSpkCount = 0;
+static const void *gSpkOwner = nullptr;
+static uint32_t gSpkGen = 1;
+static bool gSpkPlaying = false;
+static float gSpkGain = 1.0f;               // the source's own volume (game mission-audio volume)
+static float gSpkResPos = 0.0f;             // resampler: fractional read position
+static float gSpkResLast = 0.0f;            // resampler: last input sample of the previous feed
+static bool gSpkWarnedFull = false;
+static std::atomic<float> gSpkVolume(1.0f); // master speaker gain (setting)
+static std::atomic<int> gSpkTestLeft(0);    // samples of test tone still to play
+static float gSpkTestPh = 0.0f;
+static float gSpkVibrate = 0.0f;            // 0..1: also buzz the actuators with this source's loudness (ringing)
+static float gSpkEnv = 0.0f, gSpkVibPh = 0.0f;   // audio thread: envelope follower + vibration phase
+static const float RING_VIB_HZ = 170.0f;    // phone-motor feel
+static const float RING_VIB_GAIN = 0.6f;
+
+static float
+Noise()
+{
+	gRng ^= gRng << 13;
+	gRng ^= gRng >> 17;
+	gRng ^= gRng << 5;
+	return (float)(int32_t)gRng * (1.0f / 2147483648.0f);
+}
+
+static void
+StartVoice(const Pending &p)
+{
+	int slot = -1;
+	float quietest = 1e9f;
+	for(int i = 0; i < MAX_VOICES; i++) {
+		if(!gVoices[i].on) { slot = i; break; }
+		// steal the voice that's furthest into its decay (waiting voices count as loud)
+		float tt = gVoices[i].t > 0.0f ? gVoices[i].t : 0.0f;
+		float left = gVoices[i].amp * expf(-tt / (gVoices[i].decay > 0.0f ? gVoices[i].decay : 0.01f));
+		if(left < quietest) { quietest = left; slot = i; }
+	}
+	if(slot < 0) return;
+	const Shape &s = p.s;
+	Voice &v = gVoices[slot];
+	float dur = s.dur > 0.005f ? s.dur : 0.005f;
+	float f0 = s.f0 > 1.0f ? s.f0 : 1.0f;
+	float f1 = s.f1 > 1.0f ? s.f1 : f0;
+	v.on = true;
+	v.t = p.delay > 0.0f ? -p.delay : 0.0f;
+	v.dur = dur;
+	v.freq = f0;
+	v.fmul = expf(logf(f1 / f0) / (dur * (float)RATE));
+	v.phase = 0.0f;
+	v.amp = s.amp * p.strength;
+	v.attack = s.attack;
+	v.decay = s.decay > 0.0f ? s.decay : dur;
+	v.noise = s.noise < 0.0f ? 0.0f : (s.noise > 1.0f ? 1.0f : s.noise);
+	float pan = s.pan + p.pan;
+	pan = pan < -1.0f ? -1.0f : (pan > 1.0f ? 1.0f : pan);
+	// keep the near side at full strength, fade the far side
+	v.gl = pan > 0.0f ? 1.0f - pan : 1.0f;
+	v.gr = pan < 0.0f ? 1.0f + pan : 1.0f;
+	v.lp = 0.0f;
+}
+
+static Engine gEngineNow = { 0, 50, 0, 10, 0.5f, 0 };   // audio thread copy
+
+static void
+TakePending()
+{
+	if(gStopAll.exchange(false)) {
+		for(int i = 0; i < MAX_VOICES; i++) gVoices[i].on = false;
+		gRumLowSm = gRumHighSm = 0.0f;
+		gEngAmp = 0.0f;
+	}
+	// never block the audio thread; anything missed waits for the next block
+	std::unique_lock<std::mutex> lock(gPendingLock, std::try_to_lock);
+	if(!lock.owns_lock()) return;
+	for(int i = 0; i < gPendingCount; i++) StartVoice(gPending[i]);
+	gPendingCount = 0;
+	gEngineNow = gEngineTarget;
+}
+
+// Smooth limiter: linear-ish up to ~0.5, reaches exactly 1 at |x| = 1.5.
+static float
+SoftClip(float x)
+{
+	if(x >= 1.5f) return 1.0f;
+	if(x <= -1.5f) return -1.0f;
+	return x - x * x * x * (1.0f / 6.75f);
+}
+
+// Short pulse shape for the engine's firing events (x = phase since the pulse, 0..1)
+static float
+FiringPulse(float x)
+{
+	if(x < 0.0f) x += 1.0f;
+	return expf(-x * 9.0f);
+}
+
+// Pull up to 'frames' speaker samples (48 kHz mono) into out[0..frames); the rest is silence.
+static void
+RenderSpeaker(float *spk, float *vib, int frames)
+{
+	for(int i = 0; i < frames; i++) spk[i] = vib[i] = 0.0f;
+	float master = gSpkVolume.load(std::memory_order_relaxed);
+	{
+		std::lock_guard<std::mutex> lock(gSpkLock);
+		if(gSpkRing && gSpkPlaying && gSpkCount > 0) {
+			int n = frames < gSpkCount ? frames : gSpkCount;
+			float g = gSpkGain * master;
+			float gv = gSpkGain * gSpkVibrate;   // vibration follows the source, not the speaker volume
+			for(int i = 0; i < n; i++) {
+				float x = gSpkRing[gSpkRead];
+				spk[i] = x * g;
+				vib[i] = x * gv;
+				if(++gSpkRead >= SPK_RING) gSpkRead = 0;
+			}
+			gSpkCount -= n;
+		}
+	}
+	int test = gSpkTestLeft.load(std::memory_order_relaxed);
+	if(test > 0) {
+		int n = frames < test ? frames : test;
+		for(int i = 0; i < n; i++) {
+			gSpkTestPh += TWO_PI * 660.0f / (float)RATE;
+			if(gSpkTestPh > TWO_PI) gSpkTestPh -= TWO_PI;
+			float env = (float)(test - i) < 480.0f ? (float)(test - i) / 480.0f : 1.0f; // 10 ms fade-out
+			spk[i] += sinf(gSpkTestPh) * 0.35f * env * master;
+		}
+		gSpkTestLeft.fetch_sub(n);
+	}
+}
+
+// Render interleaved 4-channel float frames.
+static void
+Render(float *out, int frames)
+{
+	TakePending();
+	const float dt = 1.0f / (float)RATE;
+	const float vol = gVolume.load(std::memory_order_relaxed);
+	const float rumLowTarget = gRumbleLow.load(std::memory_order_relaxed);
+	const float rumHighTarget = gRumbleHigh.load(std::memory_order_relaxed);
+	const float smooth = 1.0f - expf(-dt / RUMBLE_SMOOTH_S);
+	const float engAmpK = 1.0f - expf(-dt / ENGINE_AMP_SMOOTH_S);
+	const float engHzK = 1.0f - expf(-dt / ENGINE_HZ_SMOOTH_S);
+	const float lpk = 1.0f - expf(-TWO_PI * 220.0f * dt);   // noise low-pass ~220 Hz
+	const Engine eng = gEngineNow;
+
+	float spk[BLOCK_FRAMES], vib[BLOCK_FRAMES];
+	int spkBase = 0, spkEnd = 0;   // spk[]/vib[] hold samples for frames [spkBase, spkEnd)
+	const float envAtk = 1.0f - expf(-dt / 0.005f), envRel = 1.0f - expf(-dt / 0.06f);
+
+	// keep decaying states out of the (very slow) denormal float range
+	if(fabsf(gRumLowSm) < 1e-6f) gRumLowSm = 0.0f;
+	if(fabsf(gRumHighSm) < 1e-6f) gRumHighSm = 0.0f;
+	if(fabsf(gEngAmp) < 1e-6f) gEngAmp = 0.0f;
+	if(fabsf(gEngLp) < 1e-6f) gEngLp = 0.0f;
+	if(gSpkEnv < 1e-6f) gSpkEnv = 0.0f;
+
+	for(int n = 0; n < frames; n++) {
+		if(n == spkEnd) {
+			int chunk = frames - n < BLOCK_FRAMES ? frames - n : BLOCK_FRAMES;
+			RenderSpeaker(spk, vib, chunk);
+			spkBase = n;
+			spkEnd = n + chunk;
+		}
+		float l = 0.0f, r = 0.0f;     // continuous layers (gain 1.0)
+		float cl = 0.0f, cr = 0.0f;   // one-shot cues (CUE_GAIN)
+
+		// --- ringing: buzz with the loudness of the routed source ---
+		{
+			float a = fabsf(vib[n - spkBase]);
+			gSpkEnv += (a - gSpkEnv) * (a > gSpkEnv ? envAtk : envRel);
+			if(gSpkEnv > 0.001f) {
+				gSpkVibPh += TWO_PI * RING_VIB_HZ * dt;
+				if(gSpkVibPh > TWO_PI) gSpkVibPh -= TWO_PI;
+				float k = gSpkEnv * 5.0f;
+				if(k > 1.0f) k = 1.0f;
+				float x = sinf(gSpkVibPh) * k * RING_VIB_GAIN;
+				l += x;
+				r += x;
+			}
+		}
+
+		// --- motor emulation ---
+		gRumLowSm += (rumLowTarget - gRumLowSm) * smooth;
+		gRumHighSm += (rumHighTarget - gRumHighSm) * smooth;
+		if(gRumLowSm > 0.0005f || gRumHighSm > 0.0005f) {
+			float fl = RUMBLE_LOW_HZ_MIN + (RUMBLE_LOW_HZ_MAX - RUMBLE_LOW_HZ_MIN) * gRumLowSm;
+			float fh = RUMBLE_HIGH_HZ_MIN + (RUMBLE_HIGH_HZ_MAX - RUMBLE_HIGH_HZ_MIN) * gRumHighSm;
+			gRumLowPh += TWO_PI * fl * dt;
+			gRumHighPh += TWO_PI * fh * dt;
+			if(gRumLowPh > TWO_PI) gRumLowPh -= TWO_PI;
+			if(gRumHighPh > TWO_PI) gRumHighPh -= TWO_PI;
+			float lo = sinf(gRumLowPh) * gRumLowSm * RUMBLE_GAIN;
+			float hi = sinf(gRumHighPh) * gRumHighSm * RUMBLE_GAIN;
+			// left grip = big motor, right grip = small motor, like the real pad
+			l += lo + hi * RUMBLE_CROSS;
+			r += hi + lo * RUMBLE_CROSS;
+		}
+
+		// --- engine ---
+		gEngAmp += (eng.amp - gEngAmp) * engAmpK;
+		gEngHz += (eng.hz - gEngHz) * engHzK;
+		if(gEngAmp > 0.0005f) {
+			gEngPh += TWO_PI * gEngHz * dt;
+			if(gEngPh > TWO_PI) gEngPh -= TWO_PI;
+			float mod = 1.0f;
+			if(eng.lope > 0.0f) {
+				gEngLopePh += eng.lopeHz * dt;
+				if(gEngLopePh >= 1.0f) gEngLopePh -= 1.0f;
+				float env = FiringPulse(gEngLopePh) + FiringPulse(gEngLopePh - eng.lopeSkew);
+				if(env > 1.0f) env = 1.0f;
+				mod = (1.0f - eng.lope) + eng.lope * env;
+			}
+			gEngLp += (Noise() - gEngLp) * lpk;
+			float x = sinf(gEngPh) * (1.0f - eng.noise) + gEngLp * 3.0f * eng.noise;
+			x *= gEngAmp * mod;
+			l += x;
+			r += x;
+		}
+
+		// --- cues ---
+		for(int i = 0; i < MAX_VOICES; i++) {
+			Voice &v = gVoices[i];
+			if(!v.on) continue;
+			if(v.t < 0.0f) {          // delayed start
+				v.t += dt;
+				if(v.t > 0.0f) v.t = 0.0f;
+				continue;
+			}
+			float env = v.attack > 0.0f && v.t < v.attack ? v.t / v.attack : expf(-(v.t - v.attack) / v.decay);
+			float rest = v.dur - v.t;
+			if(rest < FADE_S) env *= rest > 0.0f ? rest / FADE_S : 0.0f;
+			v.lp += (Noise() - v.lp) * lpk;
+			float x = sinf(v.phase) * (1.0f - v.noise) + v.lp * 3.0f * v.noise;
+			x *= v.amp * env;
+			cl += x * v.gl;
+			cr += x * v.gr;
+			v.phase += TWO_PI * v.freq * dt;
+			if(v.phase > TWO_PI) v.phase -= TWO_PI;
+			v.freq *= v.fmul;
+			v.t += dt;
+			if(v.t >= v.dur) v.on = false;
+		}
+
+		float sp = SoftClip(spk[n - spkBase]);
+		out[0] = sp;                    // speaker L
+		out[1] = sp;                    // speaker R (the pad's mono speaker uses one of them)
+		out[2] = SoftClip((l + cl * CUE_GAIN) * vol);   // left actuator
+		out[3] = SoftClip((r + cr * CUE_GAIN) * vol);   // right actuator
+		out += CHANNELS;
+	}
+}
+
+static void
+Callback3Fn(void *, void *stream, int additional, int)
+{
+	float buf[BLOCK_FRAMES * CHANNELS];
+	int frames = (additional + FRAME_BYTES - 1) / FRAME_BYTES;
+	while(frames > 0) {
+		int n = frames < BLOCK_FRAMES ? frames : BLOCK_FRAMES;
+		Render(buf, n);
+		PutStreamData3(stream, buf, n * FRAME_BYTES);
+		frames -= n;
+	}
+}
+
+static void
+Callback2Fn(void *, uint8_t *stream, int len)
+{
+	Render((float *)stream, len / FRAME_BYTES);
+}
+
+// =====================================================================
+// Device management
+// =====================================================================
+
+static void *gStream3 = nullptr;       // SDL3: SDL_AudioStream bound to the device
+static uint32_t gDevice3 = 0;          // SDL3: physical device id
+static uint32_t gDevice2 = 0;          // SDL2: opened device id
+static char gDeviceName[160] = "";
+static int gDeviceChannels = 0;
+static bool gWarnedStereo = false;
+static bool gWarnedMissing = false;
+
+static bool
+ContainsNoCase(const char *hay, const char *needle)
+{
+	if(!hay || !needle || !*needle) return false;
+	size_t n = strlen(needle);
+	for(; *hay; hay++) {
+		size_t i = 0;
+		while(i < n && hay[i] && tolower((unsigned char)hay[i]) == tolower((unsigned char)needle[i])) i++;
+		if(i == n) return true;
+	}
+	return false;
+}
+
+// Which device names count as the controller. REVC_DUALSENSE_AUDIO=<substring> overrides.
+static bool
+LooksLikeDualSense(const char *name)
+{
+	const char *env = getenv("REVC_DUALSENSE_AUDIO");
+	if(env && *env) return ContainsNoCase(name, env);
+	// Linux / macOS: "DualSense Wireless Controller ...", Windows: "Speakers (Wireless Controller)"
+	return ContainsNoCase(name, "DualSense") || ContainsNoCase(name, "Wireless Controller");
+}
+
+static void
+WarnStereo(const char *name, int channels)
+{
+	if(gWarnedStereo) return;
+	gWarnedStereo = true;
+	const char *drv = GetCurrentDriver ? GetCurrentDriver() : nullptr;
+	DALOG("haptics: \"%s\" gives %d channel(s) through SDL's \"%s\" driver; haptics need 4 (channels 3-4).",
+	      name, channels, drv ? drv : "?");
+#if defined(__linux__)
+	if(ServerMixes())
+		DALOG("haptics: give the controller a 4-channel card profile (pavucontrol -> Configuration: "
+		      "\"Pro Audio\" or an analog surround 4.0 profile).");
+	else
+		DALOG("haptics: SDL opens the device directly. Try SDL_AUDIO_DRIVER=pipewire (or pulseaudio) so the "
+		      "card profile applies, or close whatever else holds the device.");
+#endif
+}
+
+struct Candidate
+{
+	uint32_t id;       // SDL3 device id, or SDL2 device index
+	int reported;      // channel count SDL reports before opening (-1 = unknown)
+	char name[160];
+};
+static const int MAX_CANDIDATES = 8;
+
+// Every device whose name looks like the controller, most channels first.
+static int
+FindCandidates(Candidate *out)
+{
+	int n = 0;
+	if(detail::SdlMajor() == 3) {
+		int count = 0;
+		uint32_t *ids = GetPlaybackDevices3(&count);
+		if(!ids) return 0;
+		for(int i = 0; i < count && n < MAX_CANDIDATES; i++) {
+			const char *name = GetDeviceName3(ids[i]);
+			if(!LooksLikeDualSense(name)) continue;
+			Spec3 spec = { 0, 0, 0 };
+			int frames = 0;
+			out[n].id = ids[i];
+			out[n].reported = GetDeviceFormat3(ids[i], &spec, &frames) ? spec.channels : -1;
+			snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+			n++;
+		}
+		Free(ids);
+	} else {
+		int count = GetNumDevices2(0);
+		for(int i = 0; i < count && n < MAX_CANDIDATES; i++) {
+			const char *name = GetDeviceName2(i, 0);
+			if(!LooksLikeDualSense(name)) continue;
+			Spec2 spec;
+			memset(&spec, 0, sizeof(spec));
+			out[n].id = (uint32_t)i;
+			out[n].reported = GetDeviceSpec2 && GetDeviceSpec2(i, 0, &spec) == 0 && spec.channels > 0 ? spec.channels : -1;
+			snprintf(out[n].name, sizeof(out[n].name), "%s", name);
+			n++;
+		}
+	}
+	// insertion sort, most channels first
+	for(int i = 1; i < n; i++)
+		for(int j = i; j > 0 && out[j].reported > out[j - 1].reported; j--) {
+			Candidate tmp = out[j];
+			out[j] = out[j - 1];
+			out[j - 1] = tmp;
+		}
+	return n;
+}
+
+// Open one candidate paused, check the real channel count, keep it only with >= 4.
+// Returns the channel count seen (0 = could not open).
+static int
+TryCandidate3(const Candidate &c, bool serverMixes)
+{
+	Spec3 want = { SDL3_AUDIO_F32, CHANNELS, RATE };
+	void *stream = OpenDeviceStream3(c.id, &want, Callback3Fn, nullptr);   // opens paused
+	if(!stream) {
+		DALOG("haptics: could not open \"%s\": %s", c.name, detail::SdlError());
+		return 0;
+	}
+	int ch = c.reported;
+	if(!serverMixes) {
+		// the physical device is open now, so its format is the real one
+		uint32_t logical = GetStreamDevice3 ? GetStreamDevice3(stream) : 0;
+		Spec3 got = { 0, 0, 0 };
+		int frames = 0;
+		if(logical && GetDeviceFormat3(logical, &got, &frames)) ch = got.channels;
+	}
+	if(ch < CHANNELS) {
+		DestroyStream3(stream);
+		return ch > 0 ? ch : 1;
+	}
+	gStream3 = stream;
+	gDevice3 = c.id;
+	gDeviceChannels = ch;
+	snprintf(gDeviceName, sizeof(gDeviceName), "%s", c.name);
+	ResumeStreamDevice3(stream);
+	return ch;
+}
+
+static int
+TryCandidate2(const Candidate &c, bool serverMixes)
+{
+	Spec2 want;
+	memset(&want, 0, sizeof(want));
+	want.freq = RATE;
+	want.format = SDL2_AUDIO_F32;
+	want.channels = CHANNELS;
+	want.samples = (uint16_t)gDeviceFrames;
+	want.callback = Callback2Fn;
+	Spec2 got;
+	memset(&got, 0, sizeof(got));
+	// direct backends: let SDL report the channels it really got (0x04 = SDL_AUDIO_ALLOW_CHANNELS_CHANGE)
+	uint32_t dev = OpenDevice2(c.name, 0, &want, &got, serverMixes ? 0 : 0x04);
+	if(!dev) {
+		DALOG("haptics: could not open \"%s\": %s", c.name, detail::SdlError());
+		return 0;
+	}
+	int ch = serverMixes ? c.reported : got.channels;
+	if(ch < 0) ch = CHANNELS;   // server backend that doesn't report: trust it
+	if(ch < CHANNELS || (!serverMixes && got.channels != CHANNELS)) {
+		CloseDevice2(dev);
+		return ch > 0 ? ch : 1;
+	}
+	gDevice2 = dev;
+	gDeviceChannels = ch;
+	snprintf(gDeviceName, sizeof(gDeviceName), "%s", c.name);
+	PauseDevice2(dev, 0);
+	return ch;
+}
+
+static bool
+OpenBest()
+{
+	Candidate cands[MAX_CANDIDATES];
+	int n = FindCandidates(cands);
+	if(n == 0) return false;
+	bool serverMixes = ServerMixes();
+	int seenCh = 0;
+	const char *seenName = cands[0].name;
+	for(int i = 0; i < n; i++) {
+		const Candidate &c = cands[i];
+		// a sound server's count is reliable; opening a 2-channel sink would only downmix
+		if(serverMixes && c.reported >= 0 && c.reported < CHANNELS) {
+			if(c.reported > seenCh) { seenCh = c.reported; seenName = c.name; }
+			continue;
+		}
+		int ch = detail::SdlMajor() == 3 ? TryCandidate3(c, serverMixes) : TryCandidate2(c, serverMixes);
+		if(ch >= CHANNELS) return true;
+		if(ch > seenCh) { seenCh = ch; seenName = c.name; }
+	}
+	if(seenCh > 0) WarnStereo(seenName, seenCh);
+	return false;
+}
+
+bool
+IsOpen()
+{
+	return gStream3 != nullptr || gDevice2 != 0;
+}
+
+bool
+TryOpen()
+{
+	if(IsOpen()) return true;
+	if(!InitAudio()) return false;
+	bool ok = OpenBest();
+	if(ok) {
+		gWarnedMissing = false;
+		gWarnedStereo = false;
+		DALOG("haptics: using \"%s\" (%d ch, %d Hz, %d-frame buffer)", gDeviceName, gDeviceChannels, RATE, gDeviceFrames);
+	} else if(!gWarnedMissing && !gWarnedStereo) {
+		gWarnedMissing = true;
+		DALOG("haptics: no DualSense audio device found (USB only). Haptics off; classic rumble is used.");
+	}
+	return ok;
+}
+
+void
+Close()
+{
+	if(gStream3) {
+		DestroyStream3(gStream3);   // also closes the device
+		gStream3 = nullptr;
+		gDevice3 = 0;
+	}
+	if(gDevice2) {
+		CloseDevice2(gDevice2);
+		gDevice2 = 0;
+	}
+	gDeviceName[0] = '\0';
+	gDeviceChannels = 0;
+	// the audio thread is gone now; reset the mixer directly
+	for(int i = 0; i < MAX_VOICES; i++) gVoices[i].on = false;
+	gRumLowSm = gRumHighSm = 0.0f;
+	gRumbleLow = 0.0f;
+	gRumbleHigh = 0.0f;
+	gEngAmp = 0.0f;
+	gSpkTestLeft = 0;
+	{
+		std::lock_guard<std::mutex> lock(gPendingLock);
+		gPendingCount = 0;
+		gEngineTarget.amp = 0.0f;
+		gEngineNow.amp = 0.0f;
+	}
+	// a routed speaker source keeps its owner (the game may still feed it), but
+	// whatever was buffered is dropped; the game side un-routes on its next update
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	gSpkRead = gSpkCount = 0;
+}
+
+bool
+CheckAlive()
+{
+	if(!IsOpen()) return false;
+	bool alive = true;
+	if(gStream3) {
+		// SDL3 doesn't move a stream opened on a specific device; check it's still listed
+		int count = 0;
+		uint32_t *ids = GetPlaybackDevices3(&count);
+		alive = false;
+		if(ids) {
+			for(int i = 0; i < count; i++)
+				if(ids[i] == gDevice3) alive = true;
+			Free(ids);
+		}
+	} else if(gDevice2) {
+		alive = GetDeviceStatus2(gDevice2) != 0;   // SDL_AUDIO_STOPPED once the device is removed
+	}
+	if(!alive) {
+		DALOG("haptics: \"%s\" went away", gDeviceName);
+		Close();
+	}
+	return alive;
+}
+
+void
+Shutdown()
+{
+	Close();
+	if(gInitDone) {
+		QuitSubSystem(INIT_AUDIO);
+		gInitDone = false;
+	}
+}
+
+void
+ListDevices()
+{
+	if(!InitAudio()) {
+		DALOG("haptics: SDL audio is not available");
+		return;
+	}
+	if(detail::SdlMajor() == 3) {
+		int count = 0;
+		uint32_t *ids = GetPlaybackDevices3(&count);
+		DALOG("audio playback devices (SDL3, driver \"%s\"): %d", GetCurrentDriver ? GetCurrentDriver() : "?", count);
+		for(int i = 0; ids && i < count; i++) {
+			Spec3 spec = { 0, 0, 0 };
+			int frames = 0;
+			bool ok = GetDeviceFormat3(ids[i], &spec, &frames);
+			const char *name = GetDeviceName3(ids[i]);
+			DALOG("  [%u] \"%s\": %d ch, %d Hz, %d frames%s", ids[i], name ? name : "?", ok ? spec.channels : 0,
+			      ok ? spec.freq : 0, frames, LooksLikeDualSense(name) ? "  <- DualSense" : "");
+		}
+		if(ids) Free(ids);
+	} else {
+		int n = GetNumDevices2(0);
+		DALOG("audio playback devices (SDL2, driver \"%s\"): %d", GetCurrentDriver ? GetCurrentDriver() : "?", n);
+		for(int i = 0; i < n; i++) {
+			const char *name = GetDeviceName2(i, 0);
+			Spec2 spec;
+			memset(&spec, 0, sizeof(spec));
+			bool ok = GetDeviceSpec2 && GetDeviceSpec2(i, 0, &spec) == 0;
+			DALOG("  [%d] \"%s\": %d ch, %d Hz%s", i, name ? name : "?", ok ? spec.channels : -1, ok ? spec.freq : 0,
+			      LooksLikeDualSense(name) ? "  <- DualSense" : "");
+		}
+	}
+	if(IsOpen()) DALOG("haptics output: \"%s\"", gDeviceName);
+	else DALOG("haptics output: none");
+}
+
+const char *DeviceName() { return gDeviceName; }
+int DeviceChannels() { return gDeviceChannels; }
+
+void
+SetVolume(float v)
+{
+	gVolume = v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v);
+}
+
+void
+SetRumble(float low, float high)
+{
+	gRumbleLow = low < 0.0f ? 0.0f : (low > 1.0f ? 1.0f : low);
+	gRumbleHigh = high < 0.0f ? 0.0f : (high > 1.0f ? 1.0f : high);
+}
+
+void
+Play(const Shape &s, float strength, float pan, float delay)
+{
+	if(!IsOpen() || strength <= 0.0f) return;
+	std::lock_guard<std::mutex> lock(gPendingLock);
+	if(gPendingCount >= MAX_PENDING) return;
+	Pending &p = gPending[gPendingCount++];
+	p.s = s;
+	p.strength = strength > 2.0f ? 2.0f : strength;
+	p.pan = pan;
+	p.delay = delay;
+}
+
+void
+StopAll()
+{
+	gRumbleLow = 0.0f;
+	gRumbleHigh = 0.0f;
+	gStopAll = true;
+	std::lock_guard<std::mutex> lock(gPendingLock);
+	gPendingCount = 0;
+	gEngineTarget.amp = 0.0f;
+}
+
+void
+SetEngine(const Engine &e)
+{
+	std::lock_guard<std::mutex> lock(gPendingLock);
+	gEngineTarget = e;
+	if(gEngineTarget.amp < 0.0f) gEngineTarget.amp = 0.0f;
+	if(gEngineTarget.amp > 1.0f) gEngineTarget.amp = 1.0f;
+	if(gEngineTarget.hz < 5.0f) gEngineTarget.hz = 5.0f;
+}
+
+// ---- speaker ----
+
+uint32_t
+SpeakerBegin(const void *owner)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(!gSpkRing) gSpkRing = new float[SPK_RING];
+	gSpkOwner = owner;
+	gSpkGen++;
+	gSpkRead = gSpkCount = 0;
+	gSpkPlaying = false;
+	gSpkGain = 1.0f;
+	gSpkVibrate = 0.0f;
+	gSpkResPos = 0.0f;
+	gSpkResLast = 0.0f;
+	gSpkWarnedFull = false;
+	return gSpkGen;
+}
+
+uint32_t
+SpeakerFlush(const void *owner)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner != gSpkOwner) return 0;
+	gSpkGen++;
+	gSpkRead = gSpkCount = 0;
+	gSpkResPos = 0.0f;
+	gSpkResLast = 0.0f;
+	return gSpkGen;
+}
+
+void
+SpeakerFeed(const void *owner, uint32_t gen, const int16_t *left, const int16_t *right, int frames, int rate)
+{
+	if(frames <= 0 || rate <= 0 || !left) return;
+	if(!right) right = left;
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner != gSpkOwner || gen != gSpkGen || !gSpkRing) return;   // stale (seeked or replaced)
+	// linear resampling to 48 kHz; e[0] = last sample of the previous feed, e[k+1] = input k
+	const float step = (float)rate / (float)RATE;
+	float pos = gSpkResPos;
+	float prev = gSpkResLast;
+	int write = gSpkRead + gSpkCount;
+	if(write >= SPK_RING) write -= SPK_RING;
+	while(pos < (float)frames) {
+		int i = (int)pos;
+		float f = pos - (float)i;
+		float a = i == 0 ? prev : ((float)left[i - 1] + (float)right[i - 1]) * (0.5f / 32768.0f);
+		float b = ((float)left[i] + (float)right[i]) * (0.5f / 32768.0f);
+		if(gSpkCount >= SPK_RING) {
+			if(!gSpkWarnedFull) { gSpkWarnedFull = true; DALOG("speaker: buffer full, dropping audio"); }
+			break;
+		}
+		gSpkRing[write] = a + (b - a) * f;
+		if(++write >= SPK_RING) write = 0;
+		gSpkCount++;
+		pos += step;
+	}
+	gSpkResPos = pos - (float)frames;
+	if(gSpkResPos < 0.0f) gSpkResPos = 0.0f;
+	gSpkResLast = ((float)left[frames - 1] + (float)right[frames - 1]) * (0.5f / 32768.0f);
+}
+
+void
+SpeakerPlay(const void *owner, bool playing)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner == gSpkOwner) gSpkPlaying = playing;
+}
+
+void
+SpeakerSetGain(const void *owner, float gain)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner == gSpkOwner) gSpkGain = gain < 0.0f ? 0.0f : (gain > 2.0f ? 2.0f : gain);
+}
+
+void
+SpeakerSetVibrate(const void *owner, float amount)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner == gSpkOwner) gSpkVibrate = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+}
+
+void
+SpeakerEnd(const void *owner)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	if(owner != gSpkOwner) return;
+	gSpkOwner = nullptr;
+	gSpkVibrate = 0.0f;
+	gSpkGen++;
+	gSpkRead = gSpkCount = 0;
+	gSpkPlaying = false;
+}
+
+void
+SpeakerTestTone()
+{
+	gSpkTestLeft = RATE / 2;
+}
+
+void
+SetSpeakerVolume(float v)
+{
+	gSpkVolume = v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v);
+}
+
+#ifdef DUALSENSE_AUDIO_SELFTEST
+// Offline render for tests (no device): writes 'frames' interleaved 4-ch frames.
+void SelfTestRender(float *out, int frames) { Render(out, frames); }
+void SelfTestQueue(const Shape &s, float strength, float pan, float delay)
+{
+	Pending p = { s, strength, pan, delay };
+	std::lock_guard<std::mutex> lock(gPendingLock);
+	gPending[gPendingCount++] = p;
+}
+#endif
+
+} // namespace Audio
+} // namespace DualSenseFX

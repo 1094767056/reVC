@@ -1,0 +1,85 @@
+#pragma once
+
+// DualSenseAudio - internal to DualSenseFX (Phase 4: HD haptics over USB audio).
+//
+// Over USB the DualSense is also a 4-channel 48 kHz sound card:
+//   ch 1-2 = speaker / headset, ch 3-4 = left / right haptic actuators.
+// This part opens that device through the SDL already loaded by DualSenseFX
+// (SDL3 audio streams, or SDL2 audio devices), and fills it from a callback
+// with a small synthesiser: one-shot haptic cues plus a "motor emulation"
+// layer that turns classic rumble values into actuator waveforms.
+//
+// No game headers. Everything is a silent no-op if the device is missing.
+
+#include <stdint.h>
+
+namespace DualSenseFX
+{
+
+// Provided by DualSenseFX.cpp (its SDL loader)
+namespace detail
+{
+void *SdlSym(const char *name);
+int SdlMajor();                       // 3, 2, or 0 = not loaded
+void SdlSetHint(const char *k, const char *v);
+const char *SdlError();
+}
+
+namespace Audio
+{
+
+// One haptic burst: a sine sweep from f0 to f1 (exponential), mixed with
+// low-passed noise, under an attack / exponential-decay envelope.
+struct Shape
+{
+	float f0, f1;     // Hz
+	float amp;        // 0..1 before volume
+	float attack;     // s
+	float decay;      // s, exponential time constant
+	float dur;        // s, hard end (with a short fade)
+	float noise;      // 0..1 share of noise
+	float pan;        // -1 left actuator .. +1 right actuator (added to the caller's pan)
+};
+
+bool TryOpen();                // find + open the device (inits SDL audio on first use); false if none
+void Close();
+bool IsOpen();
+bool CheckAlive();             // false if the open device went away (it is closed then)
+void Shutdown();               // close + quit the SDL audio subsystem
+
+void ListDevices();            // log every playback device with its channel count
+const char *DeviceName();
+int DeviceChannels();
+
+void SetVolume(float v);              // master haptics gain, 0..2
+void SetRumble(float low, float high); // motor emulation, 0..1 each (0 = off)
+void Play(const Shape &s, float strength, float pan, float delay = 0.0f); // delay in s
+void StopAll();                       // drop all cues and rumble
+
+// Continuous engine layer (both actuators). amp 0 = off. Changes are smoothed.
+struct Engine
+{
+	float amp;        // 0..1
+	float hz;         // carrier frequency
+	float lope;       // 0..1 depth of the firing-pulse amplitude modulation
+	float lopeHz;     // firing cycles per second
+	float lopeSkew;   // 0..1 position of the second pulse in the cycle (0.5 = even, ~0.3 = V-twin)
+	float noise;      // 0..1 share of rough noise
+};
+void SetEngine(const Engine &e);
+
+// Controller speaker (channels 1-2). One routed source at a time, identified by an
+// opaque owner pointer. Fed with 16-bit PCM at any rate, resampled to 48 kHz.
+// Thread-safe: feeds may come from a streaming thread.
+uint32_t SpeakerBegin(const void *owner);   // new source; returns its generation
+uint32_t SpeakerFlush(const void *owner);   // drop buffered audio (seek); returns the new generation
+void SpeakerFeed(const void *owner, uint32_t gen, const int16_t *left, const int16_t *right, int frames, int rate);
+void SpeakerPlay(const void *owner, bool playing);
+void SpeakerSetGain(const void *owner, float gain);
+void SpeakerSetVibrate(const void *owner, float amount); // 0..1: actuators follow the source's loudness
+void SpeakerEnd(const void *owner);
+void SpeakerTestTone();                    // 0.5 s beep on the speaker
+void SetSpeakerVolume(float v);            // master speaker gain, 0..2
+
+} // namespace Audio
+} // namespace DualSenseFX
