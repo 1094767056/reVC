@@ -237,7 +237,18 @@ CPad::ApplyPadAimMode(void)
 			// otherwise it jumps to the other side (and Tommy turns with it).
 			if(player) {
 				CVector d = cam.Source - player->GetPosition();
-				if(d.Magnitude2D() > 0.1f) {
+				if(d.Magnitude() < 1.2f) {
+					// First-person view (sniper / rocket / M4 / camera scope): the camera sits in
+					// Tommy's head, so "camera minus Tommy" points straight up and used to leave the
+					// camera looking down at him from above. Use where the scope was looking instead:
+					// camera behind Tommy, same heading and pitch (the PC camera's
+					// Front = (-cosA cosB, -cosA sinB, sinA)), pitch kept in its usual range.
+					const CVector &f = cam.Front;
+					if(f.Magnitude2D() > 0.01f) {
+						cam.Beta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(f.x, f.y) + PI);
+						cam.Alpha = Clamp(Asin(Clamp(f.z, -1.0f, 1.0f)), -DEGTORAD(89.5f), DEGTORAD(45.0f));
+					}
+				} else if(d.Magnitude2D() > 0.1f) {
 					// GetATanOfXY returns 0..2PI; the camera wants -PI..PI (a slight
 					// downward pitch would otherwise read as ~350 deg and clamp to "up")
 					cam.Beta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(d.x, d.y));
