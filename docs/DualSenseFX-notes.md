@@ -199,6 +199,7 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Fire truck TODO comments** (`World.cpp`, `Automobile.cpp`, committed by accident with the L2 camera fix) moved to branch `firetruck-notes`.
 - **Builds checked:** all on (debug + release), `DUALSENSE_FX` off, everything off. The debug menu is still there in release builds (only removed with `MASTER`).
 - **Still to test on hardware:** a release build in game, Bluetooth (lightbar/triggers/rumble should work; no haptics, no speaker), unplug/replug mid-game.
+- **Running without sudo** (fixed): (1) GLFW 3.4 chose Wayland and the X11 keyboard code crashed; now `main()` asks GLFW for X11 (XWayland). (2) Haptics and speaker had only ever worked *because* of sudo: as root SDL couldn't reach PipeWire (no `XDG_RUNTIME_DIR`) and fell back to ALSA, which sees the pad's 4 channels. As a normal user SDL used PipeWire, which only offers stereo or nothing, so the module fell back to HID rumble. On Linux the pad audio now always asks SDL for the **ALSA** driver (`REVC_DUALSENSE_AUDIO_DRIVER` overrides, `SDL_AUDIO_DRIVER` in the environment wins). Only this stream changes; the game's OpenAL output still goes through PipeWire. Keep the pad's PipeWire profile on "off" so PipeWire never holds the device (otherwise opening it can fail with "busy").
 
 ## Phase 4 plan (agreed)
 

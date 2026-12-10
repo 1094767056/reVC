@@ -148,6 +148,20 @@ InitAudio()
 	detail::SdlSetHint("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", frames);
 	detail::SdlSetHint("SDL_AUDIO_DEVICE_STREAM_NAME", "DualSense haptics");
 	detail::SdlSetHint("SDL_AUDIO_DEVICE_APP_NAME", "reVC");
+#if defined(__linux__)
+	// Talk to the pad's sound card directly through ALSA. PipeWire/PulseAudio usually only
+	// expose it as stereo (or not at all with the "off" profile), which loses the haptic
+	// channels. This driver choice only affects this SDL audio stream, not the game's
+	// OpenAL output. Tested and working: 4 channels, haptics + speaker. As root (sudo) SDL
+	// ended up on ALSA by accident, which is why it worked there first.
+	// SDL_AUDIO_DRIVER in the environment still wins; REVC_DUALSENSE_AUDIO_DRIVER overrides us.
+	{
+		const char *drv = getenv("REVC_DUALSENSE_AUDIO_DRIVER");
+		if(!drv || !*drv) drv = "alsa";
+		detail::SdlSetHint("SDL_AUDIO_DRIVER", drv);   // SDL3
+		detail::SdlSetHint("SDL_AUDIODRIVER", drv);    // SDL2
+	}
+#endif
 	bool ok = detail::SdlMajor() == 3 ? Init3(INIT_AUDIO) : Init2(INIT_AUDIO) == 0;
 	if(!ok) {
 		gInitFailed = true;
