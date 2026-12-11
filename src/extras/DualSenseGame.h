@@ -19,6 +19,14 @@ void DualSenseGame_DebugMenu();                 // from DebugMenuPopulate()
 void DualSenseGame_PlayerMeleeHit(float damage, bool withWeapon); // CPed::FightHitPed, attacker is the player
 void DualSenseGame_FrontEndSound(int sound);                      // cDMAudio::PlayFrontEndSound
 void DualSenseGame_Explosion(int type, float x, float y, float z); // CExplosion::AddExplosion
+void DualSenseGame_PollInput();                                    // CPad::UpdatePads: gyro + touchpad
+// Camera look from the gyro this frame (radians: dBeta > 0 turns left, dAlpha > 0 looks up),
+// 0 when gyro aiming doesn't apply. firstPerson: scope / first-person aim cameras, else the
+// on-foot follow camera. Returns true while the controller is being turned deliberately.
+bool DualSenseGame_GyroLook(bool firstPerson, float *dBeta, float *dAlpha);
+// Map page: touchpad movement this frame (pan in screen fractions, pinch zoom ratio round
+// cx/cy, click). False when there's no touchpad or the option is off.
+bool DualSenseGame_MapTouch(float *panX, float *panY, float *zoom, float *cx, float *cy, bool *clicked);
 
 #ifdef DUALSENSE_MENU
 // Options > Controls > DualSense (MenuScreensCustom.cpp). One CFO "dynamic" entry per item.
@@ -34,6 +42,9 @@ enum
 	DSM_ENGINE,    // off / engine buzz strength
 	DSM_PHONE,     // phone calls + ringing on the pad speaker
 	DSM_SPEAKER,   // pad speaker volume
+	DSM_GYRO,      // gyro aiming: off / scopes / on foot
+	DSM_GYROSENS,  // gyro sensitivity
+	DSM_TOUCHMAP,  // touchpad opens the map
 	DSM_COUNT
 };
 wchar *DualSenseMenu_Draw(int item, bool *disabled, bool hovering);
@@ -54,5 +65,8 @@ inline void DualSenseGame_DebugMenu() {}
 inline void DualSenseGame_PlayerMeleeHit(float, bool) {}
 inline void DualSenseGame_FrontEndSound(int) {}
 inline void DualSenseGame_Explosion(int, float, float, float) {}
+inline void DualSenseGame_PollInput() {}
+inline bool DualSenseGame_GyroLook(bool, float *dBeta, float *dAlpha) { *dBeta = *dAlpha = 0.0f; return false; }
+inline bool DualSenseGame_MapTouch(float *, float *, float *, float *, float *, bool *) { return false; }
 
 #endif // DUALSENSE_FX

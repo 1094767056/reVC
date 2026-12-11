@@ -35,6 +35,7 @@
 #include "FileLoader.h"
 #include "User.h"
 #include "sampman.h"
+#include "DualSenseGame.h"
 
 // Similar story to Hud.cpp:
 // Game has colors inlined in code.
@@ -3556,6 +3557,20 @@ CMenuManager::Process(void)
 
 #endif
 
+#ifdef DUALSENSE_FX
+static bool gbMapRequestedFromTouchpad = false; // open the menu on the map page next time it starts up
+static bool gbMapFromTouchpad = false;          // this menu session started on the map: leaving it resumes
+
+void
+FrontEndOpenMapFromTouchpad(void)
+{
+	if (FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bGameNotLoaded)
+		return;
+	gbMapRequestedFromTouchpad = true;
+	FrontEndMenuManager.RequestFrontEndStartUp();
+}
+#endif
+
 // Handles Map, Audio and Stats
 void
 CMenuManager::AdditionalOptionInput(bool &goBack)
@@ -3626,6 +3641,36 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true);
 			}
 			
+#ifdef DUALSENSE_FX
+			// DualSense touchpad: drag pans the map under the finger, pinch zooms round the
+			// fingers, a click (or Start, when the map was opened by the touchpad) resumes the game
+			{
+				float panX, panY, zoom, cx, cy;
+				bool clicked;
+				if (DualSenseGame_MapTouch(&panX, &panY, &zoom, &cx, &cy, &clicked) && m_nMenuFadeAlpha == 255) {
+					if (clicked || (gbMapFromTouchpad && CPad::GetPad(0)->GetStartJustDown())) {
+						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
+						RequestFrontEndShutDown();
+					}
+					if (panX != 0.0f || panY != 0.0f) {
+						m_fMapCenterX += panX * SCREEN_WIDTH;
+						m_fMapCenterY += panY * SCREEN_HEIGHT;
+						m_bShowMouse = false;
+					}
+					if (zoom != 1.0f) {
+						float newSize = Clamp(m_fMapSize * zoom, MENU_Y(MAP_MIN_SIZE), MENU_Y(1000.0f));
+						float z2 = newSize / m_fMapSize;
+						float fx = cx * SCREEN_WIDTH, fy = cy * SCREEN_HEIGHT;
+						m_fMapCenterX = fx - (fx - m_fMapCenterX) * z2;
+						m_fMapCenterY = fy - (fy - m_fMapCenterY) * z2;
+						m_fMapSize = newSize;
+						m_bShowMouse = false;
+					}
+					m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
+					m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
+				}
+			}
+#endif
 			static bool justResetPointer = false;
 			if (CPad::GetPad(0)->GetLeftMouse()) {
 				if (!justResetPointer) {
@@ -5099,6 +5144,13 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 		}
 	}
 
+#ifdef DUALSENSE_FX
+	if (goBack && m_nCurrScreen == MENUPAGE_MAP && gbMapFromTouchpad) {
+		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
+		RequestFrontEndShutDown();
+		goBack = false;
+	}
+#endif
 	if (goBack) {
 		if (m_NoEmptyBinding) {
 			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
@@ -5672,6 +5724,13 @@ CMenuManager::SwitchMenuOnAndOff()
 #ifdef FIX_BUGS
 				CPad::StopPadsShaking();
 #endif
+#ifdef DUALSENSE_FX
+				gbMapFromTouchpad = gbMapRequestedFromTouchpad && !m_bGameNotLoaded;
+				if (gbMapFromTouchpad) {
+					m_nCurrScreen = MENUPAGE_MAP;
+					m_nCurrOption = 0;
+				}
+#endif
 			} else {
 #ifdef EXTENDED_COLOURFILTER
 				// we always expect CPostFX to be open
@@ -5754,6 +5813,9 @@ CMenuManager::SwitchMenuOnAndOff()
 
 	m_bStartUpFrontEndRequested = false;
 	m_bShutDownFrontEndRequested = false;
+#ifdef DUALSENSE_FX
+	gbMapRequestedFromTouchpad = false;
+#endif
 
 #ifdef GAMEPAD_MENU
 	// Reset pad shaking.

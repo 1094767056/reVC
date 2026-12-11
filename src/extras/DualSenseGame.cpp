@@ -455,6 +455,45 @@ DualSenseGame_Update(bool inFrontendOnly)
 }
 
 void
+DualSenseGame_PollInput()
+{
+	DualSenseFX::PollInput();
+	const DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	DualSenseFX::TouchFrame t;
+	// touchpad click in game opens the map, like the console GTAs
+	if(s.touchpadMap && DualSenseFX::GetTouchFrame(t) && t.clicked &&
+	   !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bGameNotLoaded && !TheCamera.m_WideScreenOn)
+		FrontEndOpenMapFromTouchpad();
+}
+
+bool
+DualSenseGame_GyroLook(bool firstPerson, float *dBeta, float *dAlpha)
+{
+	*dBeta = *dAlpha = 0.0f;
+	const DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	if(s.gyroAim == DualSenseFX::GYRO_OFF) return false;
+	if(!firstPerson && s.gyroAim != DualSenseFX::GYRO_ON_FOOT) return false;
+	if(FrontEndMenuManager.m_bMenuActive || CPad::GetPad(0)->ArePlayerControlsDisabled()) return false;
+	bool moving;
+	if(!DualSenseFX::GetGyroFrame(dBeta, dAlpha, &moving)) return false;
+	return moving;
+}
+
+bool
+DualSenseGame_MapTouch(float *panX, float *panY, float *zoom, float *cx, float *cy, bool *clicked)
+{
+	DualSenseFX::TouchFrame t;
+	if(!DualSenseFX::GetSettings().touchpadMap || !DualSenseFX::GetTouchFrame(t)) return false;
+	*panX = t.panX;
+	*panY = t.panY;
+	*zoom = t.zoom;
+	*cx = t.centreX;
+	*cy = t.centreY;
+	*clicked = t.clicked;
+	return true;
+}
+
+void
 DualSenseGame_MissionPassed()
 {
 	DualSenseFX::OnEvent(DualSenseFX::EV_MISSION_PASSED);
@@ -526,6 +565,14 @@ DualSenseGame_LoadSettings()
 	int32 speakerVol = s.speakerVolume;
 	ReadIniIfExists("DualSense", "SpeakerVolume", &speakerVol);
 	s.speakerVolume = speakerVol;
+	int32 gyroAim = s.gyroAim, gyroSens = s.gyroSensitivity;
+	ReadIniIfExists("DualSense", "GyroAim", &gyroAim);
+	ReadIniIfExists("DualSense", "GyroSensitivity", &gyroSens);
+	s.gyroAim = gyroAim;
+	s.gyroSensitivity = gyroSens;
+	ReadIniIfExists("DualSense", "GyroInvertX", &s.gyroInvertX);
+	ReadIniIfExists("DualSense", "GyroInvertY", &s.gyroInvertY);
+	ReadIniIfExists("DualSense", "TouchpadMap", &s.touchpadMap);
 	s.intensity = intensity;
 	DualSenseFX::SettingsChanged();
 #endif
@@ -579,6 +626,11 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "SpeakerPhone", (int32)s.speakerPhone);
 	StoreIni("DualSense", "RingBuzz", (int32)s.ringBuzz);
 	StoreIni("DualSense", "SpeakerVolume", (int32)s.speakerVolume);
+	StoreIni("DualSense", "GyroAim", (int32)s.gyroAim);
+	StoreIni("DualSense", "GyroSensitivity", (int32)s.gyroSensitivity);
+	StoreIni("DualSense", "GyroInvertX", (int32)s.gyroInvertX);
+	StoreIni("DualSense", "GyroInvertY", (int32)s.gyroInvertY);
+	StoreIni("DualSense", "TouchpadMap", (int32)s.touchpadMap);
 #endif
 }
 
@@ -607,6 +659,7 @@ DSMenuLevelFor(int item, DSMenuLevel &l)
 	case DSM_HAPTICS: l = { &s.haptics, &s.hapticsVolume, 25, 200, 25, 100, true }; return true;
 	case DSM_ENGINE: l = { &s.engineBuzz, &s.engineStrength, 10, 100, 10, 20, true }; return true;
 	case DSM_SPEAKER: l = { nil, &s.speakerVolume, 25, 200, 25, 100, false }; return true;
+	case DSM_GYROSENS: l = { nil, &s.gyroSensitivity, 25, 400, 25, 100, false }; return true;
 	}
 	return false;
 }
@@ -619,6 +672,7 @@ DSMenuSwitchFor(int item)
 	case DSM_EFFECTS: return &s.enabled;
 	case DSM_LEDS: return &s.playerLeds;
 	case DSM_PHONE: return &s.speakerPhone;
+	case DSM_TOUCHMAP: return &s.touchpadMap;
 	}
 	return nil;
 }
@@ -675,7 +729,13 @@ DualSenseMenu_Draw(int item, bool *disabled, bool hovering)
 		if(DualSenseFX::IsBluetooth()) return TheText.Get("FDS_BT");
 		return TheText.Get(DualSenseFX::HapticsActive() ? "FDS_UHA" : "FDS_USB");
 	}
-	if(item != DSM_EFFECTS && !s.enabled) *disabled = true;
+	// effects items grey out with the master switch; gyro and touchpad are input, not effects
+	if(item != DSM_EFFECTS && item < DSM_GYRO && !s.enabled) *disabled = true;
+	if(item == DSM_GYROSENS && s.gyroAim == DualSenseFX::GYRO_OFF) *disabled = true;
+	if(item == DSM_GYRO) {
+		static const char *names[] = { "FEM_OFF", "FDS_GSC", "FDS_GFT" };
+		return TheText.Get(names[Clamp(s.gyroAim, 0, (int)DualSenseFX::GYRO_COUNT - 1)]);
+	}
 	if(item == DSM_ENGINE && !s.haptics) *disabled = true;
 	if(item == DSM_SPEAKER && !s.speakerPhone) *disabled = true;
 
@@ -700,7 +760,11 @@ DualSenseMenu_Press(int item, int8 action)
 	else return;
 
 	DualSenseFX::Settings &s = DualSenseFX::GetSettings();
-	if(bool *sw = DSMenuSwitchFor(item))
+	if(item == DSM_GYRO) {
+		int n = DualSenseFX::GYRO_COUNT;
+		if(dir == 0) s.gyroAim = (s.gyroAim + 1) % n;
+		else s.gyroAim = Clamp(s.gyroAim + dir, 0, n - 1);
+	} else if(bool *sw = DSMenuSwitchFor(item))
 		*sw = dir == 0 ? !*sw : dir > 0;
 	else {
 		DSMenuLevel l;
@@ -842,6 +906,14 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddVarBool8("DualSense", "Phone calls + ringing on pad speaker", &s.speakerPhone, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Phone ring buzz", &s.ringBuzz, DSChanged);
 	DebugMenuAddVar("DualSense", "Pad speaker volume %", (int32_t*)&s.speakerVolume, DSChanged, 10, 0, 200, nil);
+	static const char *gyroNames[] = { "Off", "Scopes", "On foot" };
+	DebugMenuEntry *gy = DebugMenuAddVar("DualSense", "Gyro aiming", (int32_t*)&s.gyroAim, DSChanged, 1,
+	                                     0, DualSenseFX::GYRO_COUNT - 1, gyroNames);
+	DebugMenuEntrySetWrap(gy, true);
+	DebugMenuAddVar("DualSense", "Gyro sensitivity %", (int32_t*)&s.gyroSensitivity, DSChanged, 10, 10, 400, nil);
+	DebugMenuAddVarBool8("DualSense", "Gyro invert left/right", &s.gyroInvertX, DSChanged);
+	DebugMenuAddVarBool8("DualSense", "Gyro invert up/down", &s.gyroInvertY, DSChanged);
+	DebugMenuAddVarBool8("DualSense", "Touchpad opens map", &s.touchpadMap, DSChanged);
 	DebugMenuAddCmd("DualSense", "Test: explosion (full)", DSTestBlast);
 	DebugMenuAddCmd("DualSense", "Speaker: test tone", DSSpeakerTest);
 	DebugMenuAddVar("DualSense", "Speaker: pad volume byte (test)", (int32_t*)&s.speakerHidVolume, DSReleaseChanged, 10, 0, 255, nil);

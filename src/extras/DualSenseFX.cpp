@@ -88,6 +88,11 @@ typedef void (*PFN3_UpdateGamepads)(void);
 typedef const char *(*PFN3_GetGamepadName)(void *);
 typedef int (*PFN3_GetGamepadConnectionState)(void *);
 typedef void (*PFN3_SetEventsEnabled)(bool);
+// motion + touchpad (input that GLFW doesn't see)
+typedef bool (*PFN3_SetGamepadSensorEnabled)(void *, int, bool);
+typedef bool (*PFN3_GetGamepadSensorData)(void *, int, float *, int);
+typedef bool (*PFN3_GetGamepadButton)(void *, int);
+typedef bool (*PFN3_GetGamepadTouchpadFinger)(void *, int, int, bool *, float *, float *, float *);
 
 // SDL2 signatures (SDL_bool is an int-sized enum)
 typedef int (*PFN2_InitSubSystem)(uint32_t);
@@ -104,10 +109,16 @@ typedef int (*PFN2_GameControllerSendEffect)(void *, const void *, int);
 typedef void (*PFN2_GameControllerUpdate)(void);
 typedef const char *(*PFN2_GameControllerName)(void *);
 typedef int (*PFN2_EventState)(int);
+typedef int (*PFN2_GameControllerSetSensorEnabled)(void *, int, int);
+typedef int (*PFN2_GameControllerGetSensorData)(void *, int, float *, int);
+typedef uint8_t (*PFN2_GameControllerGetButton)(void *, int);
+typedef int (*PFN2_GameControllerGetTouchpadFinger)(void *, int, int, uint8_t *, float *, float *, float *);
 
 static const uint32_t INIT_GAMEPAD = 0x00002000u;   // SDL_INIT_GAMEPAD / SDL_INIT_GAMECONTROLLER
 static const int SDL3_GAMEPAD_TYPE_PS5 = 6;
 static const int SDL2_CONTROLLER_TYPE_PS5 = 7;
+static const int SENSOR_GYRO = 2;           // SDL_SENSOR_GYRO (SDL2 and SDL3)
+static const int BUTTON_TOUCHPAD = 20;      // SDL_GAMEPAD_BUTTON_TOUCHPAD / SDL_CONTROLLER_BUTTON_TOUCHPAD
 
 static void *lib = nullptr;
 static int major = 0;         // 3 or 2 once loaded, 0 = none
@@ -131,6 +142,10 @@ static PFN3_GetGamepadName GetGamepadName3;
 static PFN3_GetGamepadConnectionState GetGamepadConnectionState3;
 static PFN3_SetEventsEnabled SetGamepadEventsEnabled3;
 static PFN3_SetEventsEnabled SetJoystickEventsEnabled3;
+static PFN3_SetGamepadSensorEnabled SetGamepadSensorEnabled3;
+static PFN3_GetGamepadSensorData GetGamepadSensorData3;
+static PFN3_GetGamepadButton GetGamepadButton3;
+static PFN3_GetGamepadTouchpadFinger GetGamepadTouchpadFinger3;
 
 static PFN2_InitSubSystem Init2;
 static PFN2_SetHint SetHint2;
@@ -146,6 +161,10 @@ static PFN2_GameControllerUpdate Update2;
 static PFN2_GameControllerName Name2;
 static PFN2_EventState ControllerEventState2;
 static PFN2_EventState JoystickEventState2;
+static PFN2_GameControllerSetSensorEnabled SetSensorEnabled2;
+static PFN2_GameControllerGetSensorData GetSensorData2;
+static PFN2_GameControllerGetButton GetButton2;
+static PFN2_GameControllerGetTouchpadFinger GetTouchpadFinger2;
 
 static void *
 OpenLib(const char *name)
@@ -199,6 +218,10 @@ BindSDL3()
 	LOADSYM(GetGamepadConnectionState3, "SDL_GetGamepadConnectionState"); // optional
 	LOADSYM(SetGamepadEventsEnabled3, "SDL_SetGamepadEventsEnabled");     // optional
 	LOADSYM(SetJoystickEventsEnabled3, "SDL_SetJoystickEventsEnabled");   // optional
+	LOADSYM(SetGamepadSensorEnabled3, "SDL_SetGamepadSensorEnabled");     // optional: gyro
+	LOADSYM(GetGamepadSensorData3, "SDL_GetGamepadSensorData");
+	LOADSYM(GetGamepadButton3, "SDL_GetGamepadButton");                   // optional: touchpad
+	LOADSYM(GetGamepadTouchpadFinger3, "SDL_GetGamepadTouchpadFinger");
 	if(!GetError || !QuitSubSystem || !Free || !Init3 || !SetHint3 || !GetVersion3 || !GetGamepads3 ||
 	   !GetGamepadTypeForID3 || !OpenGamepad3 || !CloseGamepad3 || !GamepadConnected3 ||
 	   !SendGamepadEffect3 || !UpdateGamepads3 || !GetGamepadName3)
@@ -229,6 +252,10 @@ BindSDL2()
 	LOADSYM(Name2, "SDL_GameControllerName");
 	LOADSYM(ControllerEventState2, "SDL_GameControllerEventState");
 	LOADSYM(JoystickEventState2, "SDL_JoystickEventState");
+	LOADSYM(SetSensorEnabled2, "SDL_GameControllerSetSensorEnabled");    // optional (2.0.14+)
+	LOADSYM(GetSensorData2, "SDL_GameControllerGetSensorData");
+	LOADSYM(GetButton2, "SDL_GameControllerGetButton");
+	LOADSYM(GetTouchpadFinger2, "SDL_GameControllerGetTouchpadFinger");
 	if(!GetError || !QuitSubSystem || !Init2 || !SetHint2 || !GetVersion2 || !NumJoysticks2 ||
 	   !IsGameController2 || !TypeForIndex2 || !Open2 || !Close2 || !GetAttached2 || !Update2 || !Name2)
 		return false;
@@ -473,6 +500,11 @@ DefaultSettings()
 	s.speakerPhone = true;
 	s.ringBuzz = true;
 	s.speakerVolume = 100;
+	s.gyroAim = GYRO_SCOPES;
+	s.gyroSensitivity = 100;
+	s.gyroInvertX = false;
+	s.gyroInvertY = false;
+	s.touchpadMap = true;
 	s.ledProbe = -1;
 	s.testWeapon = 0;
 	s.hidRelease = HID_RELEASE_ZERO_BOTH;
@@ -727,10 +759,42 @@ ResetFacts(Facts &f)
 // Pad management
 // =====================================================================
 
+// ---------------------------------------------------------------------
+// Motion + touchpad state (PollInput)
+// ---------------------------------------------------------------------
+static bool gGyroOk = false;         // gyro sensor switched on for the open pad
+static bool gGyroTried = false;
+static float gGyroBias[3] = { 0.0f, 0.0f, 0.0f };
+static double gStillSince = -1.0;    // seconds; -1 = moving
+static bool gGyroCalibrated = false;
+static float gGyroYaw = 0.0f, gGyroPitch = 0.0f;
+static bool gGyroMoving = false;
+static bool gGyroFrameOk = false;
+static double gLastPoll = -1.0;
+static TouchFrame gTouch;
+static bool gTouchOk = false;
+static bool gPrevDown[2] = { false, false };
+static float gPrevX[2], gPrevY[2];
+static bool gPrevClick = false;
+
+static void
+ResetInputState()
+{
+	gGyroOk = gGyroTried = gGyroCalibrated = gGyroMoving = gGyroFrameOk = false;
+	gGyroBias[0] = gGyroBias[1] = gGyroBias[2] = 0.0f;
+	gStillSince = gLastPoll = -1.0;
+	gGyroYaw = gGyroPitch = 0.0f;
+	memset(&gTouch, 0, sizeof(gTouch));
+	gTouch.zoom = 1.0f;
+	gTouchOk = false;
+	gPrevDown[0] = gPrevDown[1] = gPrevClick = false;
+}
+
 static void
 ClosePad()
 {
 	if(!gPad) return;
+	ResetInputState();
 	if(Audio::IsOpen()) Audio::Close();   // the USB audio device belongs to this pad
 	gAudioRumbleMode = false;
 	gNextAudioScanMs = 0;
@@ -758,6 +822,7 @@ OnPadOpened(const char *name)
 	gNeedTriggerSync = true;
 	gReleased = false;
 	gPadBluetooth = false;
+	ResetInputState();
 	if(sdl::major == 3 && sdl::GetGamepadConnectionState3)
 		gPadBluetooth = sdl::GetGamepadConnectionState3(gPad) == 2; // SDL_JOYSTICK_CONNECTION_WIRELESS
 	DSLOG("PS5 controller connected: \"%s\" (SDL %s%s)", gPadName, sdl::versionStr,
@@ -1812,6 +1877,8 @@ SettingsChanged()
 	gSettings.hidRelease = ClampI(gSettings.hidRelease, 0, HID_RELEASE_COUNT - 1);
 	gSettings.engineStrength = ClampI(gSettings.engineStrength, 0, 200);
 	gSettings.speakerVolume = ClampI(gSettings.speakerVolume, 0, 200);
+	gSettings.gyroAim = ClampI(gSettings.gyroAim, 0, GYRO_COUNT - 1);
+	gSettings.gyroSensitivity = ClampI(gSettings.gyroSensitivity, 10, 400);
 	gSettings.speakerHidVolume = ClampI(gSettings.speakerHidVolume, 0, 255);
 	gSettings.speakerPath = ClampI(gSettings.speakerPath, 0, SPEAKER_PATH_COUNT - 1);
 	gSpeakerCfgPending = true;
@@ -1876,6 +1943,173 @@ IsActive()
 	return gSdlReady && gPad && gPadEffectsOk;
 }
 
+// ---------------------------------------------------------------------
+// Motion + touchpad
+// ---------------------------------------------------------------------
+
+static double
+NowSeconds()
+{
+	return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Gyro tuning
+static const float GYRO_STILL = 0.03f;        // rad/s (1.7 deg/s): "lying still / held still" for bias tracking
+static const double GYRO_STILL_TIME = 1.0;    // s of stillness before the bias follows
+static const float GYRO_DEADZONE = 0.005f;    // rad/s (0.3 deg/s) left after calibration: zero, then a soft ramp
+static const float GYRO_MOVING = 0.25f;       // rad/s (14 deg/s): a deliberate turn (pauses camera auto-follow)
+
+static void
+PollGyro(double now, float dt)
+{
+	gGyroFrameOk = false;
+	gGyroYaw = gGyroPitch = 0.0f;
+	gGyroMoving = false;
+	if(!gGyroTried) {
+		gGyroTried = true;
+		if(sdl::major == 3 && sdl::SetGamepadSensorEnabled3 && sdl::GetGamepadSensorData3)
+			gGyroOk = sdl::SetGamepadSensorEnabled3(gPad, sdl::SENSOR_GYRO, true);
+		else if(sdl::major == 2 && sdl::SetSensorEnabled2 && sdl::GetSensorData2)
+			gGyroOk = sdl::SetSensorEnabled2(gPad, sdl::SENSOR_GYRO, 1) == 0;
+		DSLOG("gyro: %s", gGyroOk ? "on" : "not available");
+	}
+	if(!gGyroOk) return;
+
+	float g[3] = { 0.0f, 0.0f, 0.0f };
+	bool ok = sdl::major == 3 ? sdl::GetGamepadSensorData3(gPad, sdl::SENSOR_GYRO, g, 3)
+	                          : sdl::GetSensorData2(gPad, sdl::SENSOR_GYRO, g, 3) == 0;
+	if(!ok) return;
+
+	// Bias: while the controller is still, slowly follow what it reads
+	float d[3] = { g[0] - gGyroBias[0], g[1] - gGyroBias[1], g[2] - gGyroBias[2] };
+	float dev = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	if(dev < GYRO_STILL || (!gGyroCalibrated && dev < 4.0f * GYRO_STILL)) {
+		if(gStillSince < 0.0) gStillSince = now;
+		if(now - gStillSince >= GYRO_STILL_TIME || !gGyroCalibrated) {
+			float k = dt / (gGyroCalibrated ? 3.0f : 0.5f);
+			if(k > 1.0f) k = 1.0f;
+			for(int i = 0; i < 3; i++) gGyroBias[i] += (g[i] - gGyroBias[i]) * k;
+			if(now - gStillSince >= GYRO_STILL_TIME) gGyroCalibrated = true;
+		}
+	} else
+		gStillSince = -1.0;
+
+	float w[3];
+	for(int i = 0; i < 3; i++) {
+		float v = g[i] - gGyroBias[i];
+		float m = fabsf(v);
+		if(m < GYRO_DEADZONE) v = 0.0f;
+		else if(m < 2.0f * GYRO_DEADZONE) v *= (m - GYRO_DEADZONE) / GYRO_DEADZONE;
+		w[i] = v;
+	}
+	float scale = dt * ClampI(gSettings.gyroSensitivity, 10, 400) / 100.0f;
+	// SDL axes with the pad held in front of you: x right, y up, z towards you;
+	// positive = counter-clockwise seen from the axis. So +y turns left, +x tilts up.
+	gGyroYaw = w[1] * scale * (gSettings.gyroInvertX ? -1.0f : 1.0f);
+	gGyroPitch = w[0] * scale * (gSettings.gyroInvertY ? -1.0f : 1.0f);
+	gGyroMoving = sqrtf(w[0] * w[0] + w[1] * w[1]) > GYRO_MOVING;
+	gGyroFrameOk = true;
+}
+
+static void
+PollTouch()
+{
+	TouchFrame f;
+	memset(&f, 0, sizeof(f));
+	f.zoom = 1.0f;
+	gTouchOk = false;
+	bool down[2] = { false, false };
+	float x[2] = { 0.0f, 0.0f }, y[2] = { 0.0f, 0.0f };
+	bool click = false;
+	if(sdl::major == 3 && sdl::GetGamepadTouchpadFinger3 && sdl::GetGamepadButton3) {
+		for(int i = 0; i < 2; i++) {
+			float p;
+			if(!sdl::GetGamepadTouchpadFinger3(gPad, 0, i, &down[i], &x[i], &y[i], &p)) down[i] = false;
+		}
+		click = sdl::GetGamepadButton3(gPad, sdl::BUTTON_TOUCHPAD);
+	} else if(sdl::major == 2 && sdl::GetTouchpadFinger2 && sdl::GetButton2) {
+		for(int i = 0; i < 2; i++) {
+			uint8_t st = 0;
+			float p;
+			if(sdl::GetTouchpadFinger2(gPad, 0, i, &st, &x[i], &y[i], &p) != 0) st = 0;
+			down[i] = st != 0;
+		}
+		click = sdl::GetButton2(gPad, sdl::BUTTON_TOUCHPAD) != 0;
+	} else
+		return;
+
+	f.fingers = (down[0] ? 1 : 0) + (down[1] ? 1 : 0);
+	f.clicked = click && !gPrevClick;
+	bool same = down[0] == gPrevDown[0] && down[1] == gPrevDown[1];
+	if(f.fingers == 1) {
+		int i = down[0] ? 0 : 1;
+		f.centreX = x[i];
+		f.centreY = y[i];
+		if(same) {
+			f.panX = x[i] - gPrevX[i];
+			f.panY = y[i] - gPrevY[i];
+		}
+	} else if(f.fingers == 2) {
+		f.centreX = (x[0] + x[1]) * 0.5f;
+		f.centreY = (y[0] + y[1]) * 0.5f;
+		if(same) {
+			f.panX = f.centreX - (gPrevX[0] + gPrevX[1]) * 0.5f;
+			f.panY = f.centreY - (gPrevY[0] + gPrevY[1]) * 0.5f;
+			// the pad is about 16:9, so measure the pinch in a square space
+			float dx = (x[0] - x[1]) * 1.78f, dy = y[0] - y[1];
+			float pdx = (gPrevX[0] - gPrevX[1]) * 1.78f, pdy = gPrevY[0] - gPrevY[1];
+			float dist = sqrtf(dx * dx + dy * dy), prev = sqrtf(pdx * pdx + pdy * pdy);
+			if(prev > 0.05f && dist > 0.05f) f.zoom = dist / prev;
+		}
+	}
+	for(int i = 0; i < 2; i++) {
+		gPrevDown[i] = down[i];
+		gPrevX[i] = x[i];
+		gPrevY[i] = y[i];
+	}
+	gPrevClick = click;
+	gTouch = f;
+	gTouchOk = true;
+}
+
+void
+PollInput()
+{
+	if(!gInitTried) Init();
+	double now = NowSeconds();
+	float dt = gLastPoll < 0.0 ? 0.0f : (float)(now - gLastPoll);
+	gLastPoll = now;
+	if(dt > 0.1f) dt = 0.0f;   // a hitch or a long pause: don't turn the camera by it
+	gGyroFrameOk = false;
+	gTouchOk = false;
+	if(!gSdlReady || !gPad) return;
+
+	if(sdl::major == 3) sdl::UpdateGamepads3();
+	else sdl::Update2();
+	PollGyro(now, dt);
+	PollTouch();
+}
+
+bool
+GetGyroFrame(float *yaw, float *pitch, bool *moving)
+{
+	*yaw = gGyroFrameOk ? gGyroYaw : 0.0f;
+	*pitch = gGyroFrameOk ? gGyroPitch : 0.0f;
+	*moving = gGyroFrameOk && gGyroMoving;
+	return gGyroFrameOk;
+}
+
+bool
+GetTouchFrame(TouchFrame &t)
+{
+	t = gTouch;
+	if(!gTouchOk) {
+		memset(&t, 0, sizeof(t));
+		t.zoom = 1.0f;
+	}
+	return gTouchOk;
+}
+
 bool
 IsBluetooth()
 {
@@ -1913,6 +2147,11 @@ PrintStatus()
 		      gAudioRumbleMode ? "actuators" : "HID", gSettings.hidRelease);
 	else
 		DSLOG("haptics: no audio device%s", gSettings.haptics ? "" : " (switched off)");
+	if(gPad)
+		DSLOG("gyro: %s, %s, bias %.4f %.4f %.4f rad/s, aim mode %d, sensitivity %d%%; touchpad: %s, %d finger(s)",
+		      gGyroOk ? "on" : "not available", gGyroCalibrated ? "calibrated" : "calibrating",
+		      gGyroBias[0], gGyroBias[1], gGyroBias[2], gSettings.gyroAim, gSettings.gyroSensitivity,
+		      gTouchOk ? "OK" : "no data", gTouch.fingers);
 }
 
 // Open the controller's USB audio device while a pad is connected over USB, and

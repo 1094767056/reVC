@@ -877,6 +877,10 @@ VALIDATE_SIZE(CMenuManager, 0x688);
 #endif
 
 extern CMenuManager FrontEndMenuManager;
+#ifdef DUALSENSE_FX
+// DualSense touchpad click in game: open the menu straight on the map (closing it resumes)
+void FrontEndOpenMapFromTouchpad(void);
+#endif
 
 #endif
 

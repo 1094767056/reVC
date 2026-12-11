@@ -206,6 +206,12 @@ struct Settings
 	bool speakerPhone;   // phone calls and ringing through the controller speaker
 	bool ringBuzz;       // with speakerPhone: the actuators vibrate along with the ringing
 	int speakerVolume;   // 0..200 %
+	// --- motion and touchpad (read through SDL; GLFW doesn't see them) ---
+	int gyroAim;         // GYRO_OFF / GYRO_SCOPES / GYRO_ON_FOOT
+	int gyroSensitivity; // 25..400 %; 100 = the view turns as far as the controller does
+	bool gyroInvertX;
+	bool gyroInvertY;
+	bool touchpadMap;    // touchpad click opens/closes the map; swipe pans it, pinch zooms
 	// debug only, not saved:
 	int ledProbe;        // -1 off, 0..4 lights just that LED bit
 	int testWeapon;      // 0 off, else force a WeaponClass on R2/L2 for testing
@@ -213,6 +219,14 @@ struct Settings
 	int hidRelease;      // how HID rumble is handed back to audio haptics (0..3, see HID_RELEASE_*)
 	int speakerHidVolume; // the pad's own speaker volume byte (0..255)
 	int speakerPath;     // pad audio output path (0..3, see SPEAKER_PATH_*), sent with the volume
+};
+
+enum GyroAim
+{
+	GYRO_OFF = 0,
+	GYRO_SCOPES,     // first-person aiming: sniper, rocket launcher, M4/Ruger, camera
+	GYRO_ON_FOOT,    // also the normal on-foot camera
+	GYRO_COUNT
 };
 
 // The pad's audio output path (DS5 "audio control" bits 4-5). Not confirmed on hardware.
@@ -327,6 +341,23 @@ void SpeakerSetGain(const void *owner, float gain); // the source's own volume, 
 void SpeakerEnd(const void *owner);
 void SpeakerMarkRinging(const void *owner); // this source is a ringtone: vibrate along (if enabled)
 void SpeakerTestTone();          // debug: 0.5 s beep on the speaker
+
+// Motion and touchpad. PollInput once per frame before the game reads its pads; the
+// Get functions then describe that frame. Independent of the effects master switch.
+void PollInput();
+// Gyro turn for this frame in radians (calibrated, sensitivity and inversion applied).
+// yaw > 0 = turn left, pitch > 0 = look up. 'moving' = a deliberate turn, not hand
+// tremor. Returns false when there is no gyro (no pad, or SDL without sensors).
+bool GetGyroFrame(float *yaw, float *pitch, bool *moving);
+struct TouchFrame
+{
+	int fingers;            // 0..2 on the pad now
+	float panX, panY;       // movement this frame, in touchpad widths/heights (right/down > 0)
+	float zoom;             // two-finger pinch this frame: distance ratio (1 = none)
+	float centreX, centreY; // where the fingers are, 0..1
+	bool clicked;           // the touchpad was pressed down this frame
+};
+bool GetTouchFrame(TouchFrame &t); // false when there is no touchpad data
 
 // ---------------------------------------------------------------------
 // Low level: DS5 trigger effect encoding (11 bytes per trigger).

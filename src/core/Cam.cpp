@@ -29,6 +29,7 @@
 #include "DMAudio.h"
 #include "Bike.h"
 #include "Pickups.h"
+#include "DualSenseGame.h"
 
 bool PrintDebugCode = false;
 int16 DebugCamMode;
@@ -1415,6 +1416,17 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 			BetaOffset = LookLeftRight * fStickSens * (1.0f/14.0f) * FOV/80.0f * CTimer::GetTimeStep();
 			AlphaOffset = LookUpDown * fStickSens * (0.6f/14.0f) * FOV/80.0f * CTimer::GetTimeStep();
 		}
+		// DualSense gyro aiming in "on foot" mode (no-op without DUALSENSE_FX)
+		float gyroBeta, gyroAlpha;
+		if(CamTargetEntity == FindPlayerPed()){
+			bool gyroMoving = DualSenseGame_GyroLook(false, &gyroBeta, &gyroAlpha);
+			BetaOffset += gyroBeta;
+			AlphaOffset += gyroAlpha;
+#ifdef PAD_TUNING
+			if(gyroMoving)
+				CPad::nLastLookInputTime = CTimer::GetTimeInMilliseconds();   // turning the pad counts as looking: no auto-follow
+#endif
+		}
 	}
 
 	if(TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN && nFadeControlThreshhold < CDraw::FadeValue ||
@@ -2340,6 +2352,14 @@ CCam::Process_Rocket(const CVector &CameraTarget, float, float, float)
 		Beta += SQR(LookLeftRight/100.0f)*xdir*0.8f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
 		Alpha += SQR(LookUpDown/150.0f)*ydir*1.0f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
 	}
+	{	// DualSense gyro aiming (no-op without DUALSENSE_FX)
+		float gyroBeta, gyroAlpha;
+		if(CamTargetEntity == FindPlayerPed()){
+			DualSenseGame_GyroLook(true, &gyroBeta, &gyroAlpha);
+			Beta += gyroBeta;
+			Alpha += gyroAlpha;
+		}
+	}
 	while(Beta >= PI) Beta -= 2*PI;
 	while(Beta < -PI) Beta += 2*PI;
 	if(Alpha > DEGTORAD(60.0f)) Alpha = DEGTORAD(60.0f);
@@ -2452,6 +2472,14 @@ CCam::Process_M16_1stPerson(const CVector &CameraTarget, float, float, float)
 		float ydir = LookUpDown < 0.0f ? -1.0f : 1.0f;
 		Beta += SQR(LookLeftRight/100.0f)*xdir*0.8f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
 		Alpha += SQR(LookUpDown/150.0f)*ydir*1.0f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
+	}
+	{	// DualSense gyro aiming (no-op without DUALSENSE_FX)
+		float gyroBeta, gyroAlpha;
+		if(CamTargetEntity == FindPlayerPed()){
+			DualSenseGame_GyroLook(true, &gyroBeta, &gyroAlpha);
+			Beta += gyroBeta;
+			Alpha += gyroAlpha;
+		}
 	}
 	if (!isAttached) {
 		while(Beta >= TWOPI) Beta -= TWOPI;
@@ -3009,6 +3037,14 @@ CCam::Process_Sniper(const CVector &CameraTarget, float TargetOrientation, float
 		float ydir = LookUpDown < 0.0f ? -1.0f : 1.0f;
 		Beta += SQR(LookLeftRight/100.0f)*xdir*0.8f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
 		Alpha += SQR(LookUpDown/150.0f)*ydir*1.0f/14.0f * FOV/80.0f * CTimer::GetTimeStep();
+	}
+	{	// DualSense gyro aiming (no-op without DUALSENSE_FX)
+		float gyroBeta, gyroAlpha;
+		if(CamTargetEntity == FindPlayerPed()){
+			DualSenseGame_GyroLook(true, &gyroBeta, &gyroAlpha);
+			Beta += gyroBeta;
+			Alpha += gyroAlpha;
+		}
 	}
 	while(Beta >= PI) Beta -= 2*PI;
 	while(Beta < -PI) Beta += 2*PI;

@@ -161,6 +161,11 @@ CText::Get(const char *key)
 			{ "FDS_BT", "BLUETOOTH" },
 			{ "FDS_USB", "USB" },
 			{ "FDS_UHA", "USB WITH HAPTICS" },
+			{ "FDS_GYR", "GYRO AIMING" },
+			{ "FDS_GSE", "GYRO SENSITIVITY" },
+			{ "FDS_TPM", "TOUCHPAD OPENS MAP" },
+			{ "FDS_GSC", "SCOPES" },
+			{ "FDS_GFT", "ON FOOT" },
 #endif
 		};
 		static wchar buf[ARRAY_SIZE(extra)][32];

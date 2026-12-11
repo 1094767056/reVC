@@ -41,6 +41,7 @@
 #include "Stats.h"
 #include "CarCtrl.h"
 #include "TrafficLights.h"
+#include "DualSenseGame.h"
 
 #ifdef GTA_PS2
 #include "eetypes.h"
@@ -1941,6 +1942,7 @@ void CPad::UpdatePads(void)
 	UpdateCamFollowInput();
 	ApplyPadAimMode();
 #endif
+	DualSenseGame_PollInput();	// DualSense gyro + touchpad (no-op without DUALSENSE_FX)
 
 	if ( CReplay::IsPlayingBackFromFile() && !FrontEndMenuManager.m_bMenuActive )
 		bUpdate = false;

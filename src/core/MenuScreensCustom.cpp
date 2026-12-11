@@ -813,7 +813,7 @@ CMenuScreenCustom aScreens[] = {
 
 #ifdef DUALSENSE_MENU
 	// MENUPAGE_DUALSENSE_SETTINGS: the everyday DualSense options (the debug menu has every knob)
-	{ "FDS_TTL", MENUPAGE_CONTROLLER_PC, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+	{ "FDS_TTL", MENUPAGE_CONTROLLER_PC, new CCustomScreenLayout({40, 70, 22, true, true}), nil,
 		MENUACTION_CFO_DYNAMIC,	"FDS_STA", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_STATUS>, nil) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_EFX", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_EFFECTS>, DualSenseMenuPress<DSM_EFFECTS>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_LBR", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_LIGHTBAR>, DualSenseMenuPress<DSM_LIGHTBAR>) }, 0, 0, MENUALIGN_LEFT,
@@ -824,6 +824,9 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_CFO_DYNAMIC,	"FDS_ENG", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_ENGINE>, DualSenseMenuPress<DSM_ENGINE>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_PHN", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_PHONE>, DualSenseMenuPress<DSM_PHONE>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_SPK", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_SPEAKER>, DualSenseMenuPress<DSM_SPEAKER>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_GYR", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_GYRO>, DualSenseMenuPress<DSM_GYRO>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_GSE", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_GYROSENS>, DualSenseMenuPress<DSM_GYROSENS>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_TPM", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_TOUCHMAP>, DualSenseMenuPress<DSM_TOUCHMAP>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FET_DEF", { new CCFODynamic(nil, nil, nil, nil, DualSenseMenuRestoreDefaults) }, 320, 0, MENUALIGN_CENTER,
 		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
