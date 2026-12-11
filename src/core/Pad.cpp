@@ -106,6 +106,10 @@ float CPad::fPadWalkAmount = 0.0f;
 bool CPad::bPadWalkBackward = false;
 uint32 CPad::nCamFollowActiveTime = 0;
 bool CPad::bCamFollowLog = false;
+bool CPad::bScopeExitPending = false;
+float CPad::fScopeExitAlpha = 0.0f;
+float CPad::fScopeExitBeta = 0.0f;
+uint32 CPad::nScopeExitTime = 0;
 
 // Called once per frame before the temp pad states are merged and cleared, so it sees
 // the raw pad sticks and the mouse separately (the keyboard also writes the left stick).
@@ -215,6 +219,7 @@ CPad::ApplyPadAimMode(void)
 	bool want = bPadAutoAim && IsAffectedByController && !FrontEndMenuManager.m_bMenuActive &&
 	            player && !player->InVehicle() && aimHeld;
 	if(want) {
+		bScopeExitPending = false;
 		if(!applied) {
 			savedMouse3rd = CCamera::m_bUseMouse3rdPerson;
 			savedFreeCam = CCamera::bFreeCam;
@@ -231,24 +236,30 @@ CPad::ApplyPadAimMode(void)
 	} else if(applied) {
 		if(CCamera::m_bUseMouse3rdPerson != savedMouse3rd || CCamera::bFreeCam != savedFreeCam) {
 			CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
-			cam.ResetStatics = true;
-			// The console camera leaves Beta as the direction it looks; the PC mouse camera
-			// reads Beta as player->camera. Rebuild it from where the camera actually is,
-			// otherwise it jumps to the other side (and Tommy turns with it).
-			if(player) {
-				CVector d = cam.Source - player->GetPosition();
-				if(d.Magnitude() < 1.2f) {
-					// First-person view (sniper / rocket / M4 / camera scope): the camera sits in
-					// Tommy's head, so "camera minus Tommy" points straight up and used to leave the
-					// camera looking down at him from above. Use where the scope was looking instead:
-					// camera behind Tommy, same heading and pitch (the PC camera's
-					// Front = (-cosA cosB, -cosA sinB, sinA)), pitch kept in its usual range.
-					const CVector &f = cam.Front;
-					if(f.Magnitude2D() > 0.01f) {
-						cam.Beta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(f.x, f.y) + PI);
-						cam.Alpha = Clamp(Asin(Clamp(f.z, -1.0f, 1.0f)), -DEGTORAD(89.5f), DEGTORAD(45.0f));
-					}
-				} else if(d.Magnitude2D() > 0.1f) {
+			CVector d = player ? cam.Source - player->GetPosition() : CVector(0.0f, 0.0f, 10.0f);
+			if(player && d.Magnitude() < 1.2f) {
+				// First-person view (sniper / rocket / M4 / camera scope): the camera sits in
+				// Tommy's head. Leave the scope camera completely alone: if it runs one more frame
+				// with ResetStatics it snaps back to level (Process_Sniper: Alpha = 0), and
+				// "camera minus Tommy" would point straight up. Instead remember where it looks and
+				// let the normal camera start there on its first frame (Process_FollowPedWithMouse):
+				// behind Tommy, same heading and pitch (PC camera Front = (-cosA cosB, -cosA sinB, sinA)).
+				const CVector &f = cam.Front;
+				if(f.Magnitude2D() > 0.01f) {
+					bScopeExitPending = true;
+					fScopeExitBeta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(f.x, f.y) + PI);
+					fScopeExitAlpha = Clamp(Asin(Clamp(f.z, -1.0f, 1.0f)), -DEGTORAD(89.5f), DEGTORAD(45.0f));
+					nScopeExitTime = CTimer::GetTimeInMilliseconds();
+					if(bCamFollowLog)
+						printf("[ScopeExit] L2 released in cam mode %d: front=(%.2f %.2f %.2f) -> beta=%.2f alpha=%.2f (%.0f deg)\n",
+						       cam.Mode, f.x, f.y, f.z, fScopeExitBeta, fScopeExitAlpha, RADTODEG(fScopeExitAlpha));
+				}
+			} else {
+				cam.ResetStatics = true;
+				// The console camera leaves Beta as the direction it looks; the PC mouse camera
+				// reads Beta as player->camera. Rebuild it from where the camera actually is,
+				// otherwise it jumps to the other side (and Tommy turns with it).
+				if(player && d.Magnitude2D() > 0.1f) {
 					// GetATanOfXY returns 0..2PI; the camera wants -PI..PI (a slight
 					// downward pitch would otherwise read as ~350 deg and clamp to "up")
 					cam.Beta = CGeneral::LimitRadianAngle(CGeneral::GetATanOfXY(d.x, d.y));

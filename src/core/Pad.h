@@ -207,7 +207,12 @@ public:
 	static bool bPadWalkBackward;     // left stick pulled back (within 70 deg of straight down)
 	static uint32 nCamFollowActiveTime; // last frame auto-follow moved the camera (diagnostics)
 	static void UpdateCamFollowInput(void);
-	static bool bCamFollowLog;        // debug: print auto-follow state once a second
+	static bool bCamFollowLog;        // debug: print auto-follow state once a second (and scope exits)
+	// L2 released while looking through a scope: where the normal camera should start
+	// (PC camera angles), taken over by its first frame. See ApplyPadAimMode.
+	static bool bScopeExitPending;
+	static float fScopeExitAlpha, fScopeExitBeta;
+	static uint32 nScopeExitTime;
 	static bool SirenHornGesture(bool *toggleSiren); // returns "horn sounding"; once-per-frame safe
 	static int32 nLightThrottlePct;  // throttle at the end of the light zone
 #endif

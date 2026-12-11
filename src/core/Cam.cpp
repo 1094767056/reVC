@@ -1363,6 +1363,22 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		ResetStatics = false;
 	}
 
+#ifdef PAD_TUNING
+	// L2 was released while looking through a scope (CPad::ApplyPadAimMode): start behind
+	// Tommy, looking where the scope looked, whichever frame the switch back happens on
+	if(CPad::bScopeExitPending){
+		CPad::bScopeExitPending = false;
+		if(CTimer::GetTimeInMilliseconds() - CPad::nScopeExitTime < 1000 && CamTargetEntity == FindPlayerPed()){
+			Alpha = CPad::fScopeExitAlpha;
+			Beta = CPad::fScopeExitBeta;
+			m_fTransitionBeta = CPad::fScopeExitBeta;   // used below while the jump cut's transition flag is set
+			if(CPad::bCamFollowLog)
+				printf("[ScopeExit] follow camera starts at beta=%.2f alpha=%.2f (transitionBeta flag=%d)\n",
+				       Beta, Alpha, TheCamera.m_bUseTransitionBeta);
+		}
+	}
+#endif
+
 	bool OnTrain = FindPlayerVehicle() && FindPlayerVehicle()->IsTrain();
 
 	TargetCoors = CameraTarget;
@@ -1492,6 +1508,10 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	Front.x = Cos(Alpha) * -Cos(Beta);
 	Front.y = Cos(Alpha) * -Sin(Beta);
 	Front.z = Sin(Alpha);
+#ifdef PAD_TUNING
+	if(CPad::bCamFollowLog && CTimer::GetTimeInMilliseconds() - CPad::nScopeExitTime < 300)
+		printf("[ScopeExit]   frame: beta=%.2f alpha=%.2f front=(%.2f %.2f %.2f)\n", Beta, Alpha, Front.x, Front.y, Front.z);
+#endif
 	Source = TargetCoors - Front*CamDist;
 	m_cvecTargetCoorsForFudgeInter = TargetCoors;
 
