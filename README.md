@@ -25,6 +25,8 @@ OpenAL builds, controller on USB):
   a V-twin), menu and pickup ticks. It falls back to classic rumble when haptics aren't
   available.
 * **Phone calls and ringing** on the controller's speaker.
+* **Gyro aiming** in scopes (optionally on foot too), and the **touchpad opens the map**:
+  drag to pan it, pinch to zoom.
 * **Modern pad controls:** R2/L2 layout, console-style lock-on, a camera that follows
   Tommy, right-stick sniper aiming, stick tuning, PS5 button prompts.
 * An **Options → Controls → DualSense** page in the game menu for the everyday settings,
@@ -68,7 +70,7 @@ Some of them can be toggled at runtime, some cannot.
 * Debug camera (Ctrl-B to toggle)
 * Rotatable camera
 * XInput controller support (Windows)
-* PS5 DualSense support: lightbar, adaptive triggers, HD haptics, controller speaker, modern pad controls ([guide](docs/DualSenseFX.md))
+* PS5 DualSense support: lightbar, adaptive triggers, HD haptics, controller speaker, gyro aiming, touchpad map, modern pad controls ([guide](docs/DualSenseFX.md))
 * No loading screens between islands ("map memory usage" in menu)
 * Rendering
   * Widescreen support (properly scaled HUD, Menu and FOV)

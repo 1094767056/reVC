@@ -1,8 +1,8 @@
 # DualSense support in reVC
 
 This build of reVC makes full use of the PS5 DualSense controller: the lightbar, the
-player LEDs, adaptive triggers, rumble, HD haptics and the built-in speaker, plus
-modern pad controls and a few camera and menu improvements.
+player LEDs, adaptive triggers, rumble, HD haptics, the built-in speaker, gyro aiming
+and the touchpad, plus modern pad controls and a few camera and menu improvements.
 
 It runs on **Linux**, **Windows 10/11** and **macOS** (tested on Apple Silicon), with the
 DualSense plugged in by **USB**. Bluetooth should give the lightbar, LEDs, triggers and
@@ -107,6 +107,30 @@ rumble automatically.
   mid-call, the call carries on through your speakers.
 - **Phone and pager ringing** also comes from the controller, and the controller
   vibrates in time with the ring.
+
+### Gyro aiming
+
+Turn the controller to aim. Turning it by 10° turns the view by 10° at 100 %
+sensitivity, so you can steer a sniper scope precisely with small wrist movements and
+use the right stick for big turns.
+
+- **Scopes** (the default): sniper rifle, rocket launcher, M4, Ruger, camera, and the
+  helicopter gun.
+- **On foot:** the normal camera follows the controller too, which also moves the
+  hip-fire crosshair. While you're turning the controller, the camera doesn't swing
+  back behind Tommy.
+- The gyro calibrates itself: whenever the controller is held still or put down for
+  about a second, its drift is measured and removed. It does nothing in menus,
+  cutscenes and vehicles.
+
+### Touchpad
+
+- **Click the touchpad** in game to open the map, like in the console GTAs. Click it
+  again, or press Circle, Triangle or Start, to go straight back to the game.
+- On the map, **drag one finger** to move the map under it, and **pinch** with two
+  fingers to zoom in or out around them.
+- On a map opened from the pause menu, the touchpad works the same way, and clicking it
+  resumes the game.
 
 ### Pad controls
 
@@ -239,9 +263,13 @@ make -j$(sysctl -n hw.ncpu) config=release_macosx-arm64-librw_gl3_glfw-oal
 | Engine buzz | Off, 10–100 % | The engine feel in vehicles. Default 20 %. Needs haptics on. |
 | Calls on controller | On / Off | Phone calls and ringing on the controller speaker |
 | Speaker volume | 25–200 % | Volume of the controller speaker. Plays a beep when you change it. |
+| Gyro aiming | Off / Scopes / On foot | Where turning the controller aims (see above) |
+| Gyro sensitivity | 25–400 % | 100 % = the view turns as far as the controller |
+| Touchpad opens map | On / Off | Touchpad click opens the map; drag pans, pinch zooms |
 | Restore defaults | | Every DualSense setting back to its default, including the debug-menu-only ones |
 
-Left and right change a value. Cross steps it up and wraps round. Changes take effect
+The effects master switch doesn't affect the gyro and touchpad options, because those
+are input. Left and right change a value. Cross steps it up and wraps round. Changes take effect
 straight away and are saved to `reVC.ini`.
 
 ### Debug menu: every knob
@@ -252,7 +280,7 @@ controller, the D-pad moves, L1/R1 change page, Cross selects and Circle goes ba
 - **DualSense page:** each effect on its own (lightbar effects, armour glint, Malibu
   Club lights, weapon/vehicle triggers, weapon/vehicle rumble, game shake, fire at
   click and the click offset, rumble through haptics, damage/menu/pickup buzz, ring
-  buzz) and every strength. It also has tests (haptic test cues, explosion, speaker
+  buzz) and every strength, plus gyro inversion (left/right, up/down). It also has tests (haptic test cues, explosion, speaker
   tone, weapon simulation, wanted/armour overrides, previews of the mission-passed,
   wasted, busted and club animations) and diagnostics ("Print status", "Haptics: list
   audio devices").
@@ -270,7 +298,9 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `ClubLights`, `Triggers`, `TriggerStrength`, `Rumble`, `RumbleStrength`,
   `VehicleTriggers`, `VehicleRumble`, `GameShake`, `FireAtClick`, `ClickOffset`,
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
-  `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`
+  `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,
+  `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
+  `GyroInvertY`, `TouchpadMap`
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
   `L3Sprint`, `SprintToggle`, `AutoAim`, `AutoAimSkipCops`, `SirenDoubleClick`,
   `CamAutoFollow`, `CamFollowDelay`, `CamFollowSpeed`, `AnalogPedals`,
@@ -305,6 +335,9 @@ shows the build's git hash.
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
+| Gyro or touchpad does nothing | The log should say `gyro: on`. Both need SDL3 (or SDL2 2.0.14+) and the controller seen as a PS5 pad, the same as the effects. |
+| The view creeps slowly with gyro on | Put the controller down for a second so it recalibrates. "Print status" in the debug menu shows the measured drift. |
+| Gyro turns the wrong way | Debug menu → DualSense → Gyro invert left/right or up/down |
 
 ---
 
@@ -319,7 +352,9 @@ shows the build's git hash.
   - `src/extras/DualSenseGame.*`: the game glue. It collects facts each frame, handles
     `reVC.ini`, and builds the debug menu pages and this page in the game menu.
   - The game hooks are one line each, in `PedFight.cpp`, `Explosion.cpp`, `DMAudio.cpp`,
-    `sampman_oal.cpp` and `oal/stream.cpp`.
+    `sampman_oal.cpp`, `oal/stream.cpp` and `Pad.cpp` (gyro and touchpad poll). The
+    gyro is added to the camera angles in `Cam.cpp`; the map's touch handling is in
+    `Frontend.cpp`.
 - **Switches in `src/core/config.h`:**
   - `DUALSENSE_FX`: controller effects.
   - `DUALSENSE_MENU`: the in-game page. It needs `DUALSENSE_FX` and

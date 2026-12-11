@@ -299,6 +299,22 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Not yet seen in game:** the page's layout and the `%` glyph.
 - `README.md` got a DualSense section; `docs/DualSenseFX.md` is the user guide (features, per-platform build, settings, ini keys, environment variables, troubleshooting).
 
+## Version 1.0 and after
+
+- **`dualsense-v1.0`** tags `9560cf01`: everything up to the in-game menu and the docs. The branch is now just `dualsense` (formerly `dualsense-rebased`); the user's original history is the tag `backup/dualsense-original`.
+- Decided against Phase 9 (a mod for the original game): too much complexity. If anyone wants it, ship reVC prebuilts to unpack over an original install. Bluetooth will be its own topic later (possibly a Pico 2 W bridge).
+
+### Gyro aiming + touchpad map (11 Dec 2026, not yet tested on hardware)
+
+- **Input path:** GLFW still reads the buttons and sticks; motion and the touchpad come from the SDL gamepad the module already has open (HIDAPI), because GLFW doesn't see them. On Linux the touchpad is a separate evdev device anyway. New optional SDL symbols: `SDL_SetGamepadSensorEnabled`, `SDL_GetGamepadSensorData`, `SDL_GetGamepadButton`, `SDL_GetGamepadTouchpadFinger` (SDL2: the `SDL_GameController…` versions, 2.0.14+). `SDL_SENSOR_GYRO` = 2 and the touchpad button = 20 in both.
+- **`DualSenseFX::PollInput()`** runs every frame from `CPad::UpdatePads` (hook `DualSenseGame_PollInput`, before the camera and the menu read input). It calls `SDL_UpdateGamepads` itself, independent of the 30 Hz effects tick, and times frames with `steady_clock`.
+- **Gyro:** rad/s × frame time × sensitivity. SDL axes: +y turns left (yaw), +x tilts up (pitch); roll is ignored. Bias tracking: when the reading stays within 1.7°/s of the bias for 1 s, the bias follows with τ = 3 s (τ = 0.5 s, and a wider window, until the first calibration). Then a 0.3°/s deadzone with a soft ramp to 0.6°/s. "Moving" = above 14°/s, which pauses auto-follow (`CPad::nLastLookInputTime`). A dt above 100 ms counts as 0 (hitches, pauses).
+- **Camera hooks (`Cam.cpp`):** `Process_Sniper`, `Process_Rocket` and `Process_M16_1stPerson` add the gyro to Beta/Alpha before wrapping (`DualSenseGame_GyroLook(true, …)`). `Process_FollowPedWithMouse` adds it to BetaOffset/AlphaOffset in "on foot" mode. Only for the player, never with the menu open or player controls disabled. The console camera used while L2 is held gets no gyro.
+- **Touchpad map (`Frontend.cpp`):** a click in game calls `FrontEndOpenMapFromTouchpad()`. It sets a request flag and calls `RequestFrontEndStartUp()`, and `SwitchMenuOnAndOff` opens on `MENUPAGE_MAP` right after `Initialise()`, so the menu background takes the map's shape. On a touchpad-opened map, going back (Circle/Triangle), Start or another click shuts the menu down instead of showing the pause menu. A click also resumes from a map opened through the pause menu. Drag: map centre += pan × screen size. Pinch: size × distance ratio, clamped like the stock zoom, keeping the point under the fingers fixed. The request flag is cleared each `SwitchMenuOnAndOff`, so a blocked request (widescreen cutscene) can't fire later.
+- **Settings:** `GyroAim` (default scopes), `GyroSensitivity` (100), `GyroInvertX/Y`, `TouchpadMap` (on). In-game page: 3 new rows (layout now 22 px per line from y = 70). Debug menu: aim mode, sensitivity, both inversions, touchpad map. "Print status" shows the gyro state and bias.
+- **Offline test** (fake `libSDL3.so` with scripted gyro/touch, real module): bias removed after calibration (1 s still → 0.000000 rad); a 1 rad/s turn for 0.5 s gives 0.499 rad; a slow 0.1 rad/s tilt survives calibration; 200 % + inverted gives −0.500; drag 0.3 → pan 0.300; pinch 0.2 → 0.4 → zoom 2.000; click edge 1 then 0.
+- **To check in game:** gyro direction (inversion toggles exist just in case), whether 100 % feels right in scopes, drift over a long session, the map gestures, and that a click on the map during a fade-in is ignored (handled only at full fade).
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.
