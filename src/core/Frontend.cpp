@@ -3557,6 +3557,21 @@ CMenuManager::Process(void)
 
 #endif
 
+#if defined(DUALSENSE_FX) || defined(PAD_TUNING)
+// Keep the map centre inside the allowed range. The stock clamps compare a size in
+// MENU_Y units with a limit in MENU_X units; on a widescreen display the range comes out
+// negative at full zoom-out and Clamp() then flips between its two ends every frame (a
+// shaking map). Here an empty range simply pins the map to the middle.
+static void
+ClampMapCentre(float &centreX, float &centreY, float size)
+{
+	float rangeX = Max(0.0f, size - MENU_X(MAP_MIN_SIZE));
+	float rangeY = Max(0.0f, size - MENU_Y(MAP_MIN_SIZE));
+	centreX = Clamp(centreX, SCREEN_WIDTH/2 - rangeX, SCREEN_WIDTH/2 + rangeX);
+	centreY = Clamp(centreY, SCREEN_HEIGHT/2 - rangeY, SCREEN_HEIGHT/2 + rangeY);
+}
+#endif
+
 #ifdef DUALSENSE_FX
 static bool gbMapRequestedFromTouchpad = false; // open the menu on the map page next time it starts up
 static bool gbMapFromTouchpad = false;          // this menu session started on the map: leaving it resumes
@@ -3628,18 +3643,53 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 			}
 
-			if (CPad::GetPad(0)->GetMouseWheelDown() || CPad::GetPad(0)->GetPageDown() || CPad::GetPad(0)->GetRightShoulder2()) {
+#ifdef PAD_TUNING
+			// Pad zoom on the triggers, like modern GTA: R2 in, L2 out, faster the deeper the
+			// press (full press doubles/halves the size in about half a second)
+#define MAP_PAD_ZOOM_OUT false
+#define MAP_PAD_ZOOM_IN false
+			{
+				static uint32 lastZoomTime = 0;
+				uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+				float dt = Min((now - lastZoomTime) / 1000.0f, 0.05f);
+				lastZoomTime = now;
+#ifdef RW_GL3
+				// GLFW: the real analog depth (the pad state only has pressed / not pressed)
+				float in = Clamp((CPad::fTriggerDepth[1] - 0.08f) / 0.92f, 0.0f, 1.0f);
+				float out = Clamp((CPad::fTriggerDepth[0] - 0.08f) / 0.92f, 0.0f, 1.0f);
+#else
+				float in = Clamp((CPad::GetPad(0)->NewState.RightShoulder2 - 20) / 235.0f, 0.0f, 1.0f);
+				float out = Clamp((CPad::GetPad(0)->NewState.LeftShoulder2 - 20) / 235.0f, 0.0f, 1.0f);
+#endif
+				float amount = in - out;
+				if (amount != 0.0f && dt > 0.0f && m_nMenuFadeAlpha == 255) {
+					float newSize = Clamp(m_fMapSize * powf(4.0f, amount * dt), MENU_Y(MAP_MIN_SIZE), MENU_Y(1000.0f));
+					float z2 = newSize / m_fMapSize;
+					m_fMapCenterX = SCREEN_WIDTH/2 - (SCREEN_WIDTH/2 - m_fMapCenterX) * z2;
+					m_fMapCenterY = SCREEN_HEIGHT/2 - (SCREEN_HEIGHT/2 - m_fMapCenterY) * z2;
+					m_fMapSize = newSize;
+					ClampMapCentre(m_fMapCenterX, m_fMapCenterY, m_fMapSize);
+					m_bShowMouse = false;
+				}
+			}
+#else
+#define MAP_PAD_ZOOM_OUT CPad::GetPad(0)->GetRightShoulder2()
+#define MAP_PAD_ZOOM_IN CPad::GetPad(0)->GetRightShoulder1()
+#endif
+			if (CPad::GetPad(0)->GetMouseWheelDown() || CPad::GetPad(0)->GetPageDown() || MAP_PAD_ZOOM_OUT) {
 				if (CPad::GetPad(0)->GetMouseWheelDown() && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
 					ZOOM(mapCrosshair.x, mapCrosshair.y, false);
 				else
 					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false);
 
-			} else if (CPad::GetPad(0)->GetMouseWheelUp() || CPad::GetPad(0)->GetPageUp() || CPad::GetPad(0)->GetRightShoulder1()) {
+			} else if (CPad::GetPad(0)->GetMouseWheelUp() || CPad::GetPad(0)->GetPageUp() || MAP_PAD_ZOOM_IN) {
 				if (CPad::GetPad(0)->GetMouseWheelUp())
 					ZOOM(mapCrosshair.x, mapCrosshair.y, true);
 				else
 					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true);
 			}
+#undef MAP_PAD_ZOOM_OUT
+#undef MAP_PAD_ZOOM_IN
 			
 #ifdef DUALSENSE_FX
 			// DualSense touchpad: drag pans the map under the finger, pinch zooms round the
@@ -3652,10 +3702,11 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
 						RequestFrontEndShutDown();
 					}
+					bool moved = false;
 					if (panX != 0.0f || panY != 0.0f) {
 						m_fMapCenterX += panX * SCREEN_WIDTH;
 						m_fMapCenterY += panY * SCREEN_HEIGHT;
-						m_bShowMouse = false;
+						moved = true;
 					}
 					if (zoom != 1.0f) {
 						float newSize = Clamp(m_fMapSize * zoom, MENU_Y(MAP_MIN_SIZE), MENU_Y(1000.0f));
@@ -3664,10 +3715,12 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 						m_fMapCenterX = fx - (fx - m_fMapCenterX) * z2;
 						m_fMapCenterY = fy - (fy - m_fMapCenterY) * z2;
 						m_fMapSize = newSize;
+						moved = true;
+					}
+					if (moved) {
+						ClampMapCentre(m_fMapCenterX, m_fMapCenterY, m_fMapSize);
 						m_bShowMouse = false;
 					}
-					m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
-					m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
 				}
 			}
 #endif
@@ -3703,8 +3756,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
 							m_fMapCenterX -= MENU_X(sx * Abs(sx) * MAP_STICK_SPEED);
 						m_fMapCenterY -= MENU_Y(sy * Abs(sy) * MAP_STICK_SPEED);
-						m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
-						m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
+						ClampMapCentre(m_fMapCenterX, m_fMapCenterY, m_fMapSize);
 						m_bShowMouse = false;
 					}
 				}

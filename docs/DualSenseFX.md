@@ -129,6 +129,8 @@ use the right stick for big turns.
   again, or press Circle, Triangle or Start, to go straight back to the game.
 - On the map, **drag one finger** to move the map under it, and **pinch** with two
   fingers to zoom in or out around them.
+- With any pad, **R2 zooms the map in and L2 zooms it out**, faster the deeper you
+  press. The mouse wheel and Page Up/Down still work.
 - On a map opened from the pause menu, the touchpad works the same way, and clicking it
   resumes the game.
 
@@ -156,7 +158,7 @@ These work with any controller, not just a DualSense.
 
 - Circle goes back in menus. On the pause menu it resumes the game.
 - On the map, the left stick scrolls with analog speed (a small tilt moves slowly),
-  and the D-pad still steps.
+  and the D-pad still steps. R2/L2 zoom in and out, analog.
 
 ---
 
