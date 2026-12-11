@@ -544,8 +544,42 @@ static Preview gPreview = PREVIEW_NONE;
 static const uint32_t RESPRAY_BLINKS = 5;
 static const uint32_t RESPRAY_BLINK_MS = 500;   // one blink: on, then off
 static const uint32_t RESPRAY_ON_MS = 320;
-static const float RESPRAY_MIN_LEVEL = 0.6f;    // brightest channel of a coloured paint, at least
-static const float RESPRAY_GREY_LEVEL = 0.45f;  // black / grey paint shows as this much white
+static const float RESPRAY_MIN_LEVEL = 0.55f;   // brightness of the darkest coloured paint (light paint: 1)
+static const float RESPRAY_GREY_LEVEL = 0.3f;   // black shows as this much white (white paint: 1)
+static const float RESPRAY_DESATURATE = 0.6f;   // share of the weakest channel taken out (LEDs wash out)
+
+// A paint colour (sRGB, as the game stores it for the screen) to lightbar drive levels.
+// LEDs add light linearly, so the screen's gamma has to come off first: sent as they
+// are, the small channels shine far too bright (police blue looked white, dull reds
+// pink). Then the hue is normalised and a little of the weakest channel removed, and
+// brightness follows the paint a bit: light paint full, dark paint dimmer but visible.
+static Rgb
+PaintToLed(uint8_t r, uint8_t g, uint8_t b)
+{
+	float s[3] = { r / 255.0f, g / 255.0f, b / 255.0f };
+	float smax = s[0] > s[1] ? (s[0] > s[2] ? s[0] : s[2]) : (s[1] > s[2] ? s[1] : s[2]);
+	float smin = s[0] < s[1] ? (s[0] < s[2] ? s[0] : s[2]) : (s[1] < s[2] ? s[1] : s[2]);
+	Rgb c;
+	if(smax < 0.02f || (smax - smin) / smax < 0.15f) {
+		// black, greys, silver, white: white at a level that follows the paint
+		float level = RESPRAY_GREY_LEVEL + (1.0f - RESPRAY_GREY_LEVEL) * smax;
+		c.r = c.g = c.b = level;
+		return c;
+	}
+	float l[3];
+	for(int i = 0; i < 3; i++) l[i] = powf(s[i], 2.2f);
+	float lmax = l[0] > l[1] ? (l[0] > l[2] ? l[0] : l[2]) : (l[1] > l[2] ? l[1] : l[2]);
+	for(int i = 0; i < 3; i++) l[i] /= lmax;   // hue only, brightest channel = 1
+	float lmin = l[0] < l[1] ? (l[0] < l[2] ? l[0] : l[2]) : (l[1] < l[2] ? l[1] : l[2]);
+	float k = RESPRAY_DESATURATE * lmin;
+	for(int i = 0; i < 3; i++) l[i] = (l[i] - k) / (1.0f - k);
+	float level = RESPRAY_MIN_LEVEL + (1.0f - RESPRAY_MIN_LEVEL) * smax;
+	c.r = l[0] * level;
+	c.g = l[1] * level;
+	c.b = l[2] * level;
+	return c;
+}
+
 static bool gResprayActive = false;
 static uint32_t gResprayMs = 0;
 static Rgb gResprayCol;
@@ -759,23 +793,11 @@ void
 OnRespray(uint8_t r, uint8_t g, uint8_t b)
 {
 	if(!gSettings.enabled || !gSettings.resprayFlash) return;
-	Rgb c = { r / 255.0f, g / 255.0f, b / 255.0f };
-	float mx = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
-	float mn = c.r < c.g ? (c.r < c.b ? c.r : c.b) : (c.g < c.b ? c.g : c.b);
-	// Dark paint barely lights an LED: lift it to a visible level, keeping the hue (dark
-	// navy stays blue). Black and greys come out as a dim white.
-	bool grey = mx < 0.02f || (mx - mn) / mx < 0.15f;
-	float minLevel = grey ? RESPRAY_GREY_LEVEL : RESPRAY_MIN_LEVEL;
-	if(mx < 0.02f)
-		c.r = c.g = c.b = minLevel;
-	else if(mx < minLevel) {
-		float k = minLevel / mx;
-		c.r *= k; c.g *= k; c.b *= k;
-	}
-	gResprayCol = c;
+	gResprayCol = PaintToLed(r, g, b);
 	gResprayMs = NowMs();
 	gResprayActive = true;
-	DSVERBOSE("respray: paint %d,%d,%d -> lightbar %.2f,%.2f,%.2f", r, g, b, c.r, c.g, c.b);
+	DSVERBOSE("respray: paint %d,%d,%d -> lightbar %.2f,%.2f,%.2f", r, g, b,
+	          gResprayCol.r, gResprayCol.g, gResprayCol.b);
 }
 
 void
