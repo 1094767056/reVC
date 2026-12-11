@@ -3643,8 +3643,32 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 			{
 				// This is else block of GetLeftMouse() if MAP_ENHANCEMENTS defined, so all of GetLeftMouse() conditions below being rendered useless. 
 
+#ifdef PAD_TUNING
+				// Left stick: speed follows how far it is pushed (squared), so small tilts are precise;
+				// full tilt is 2/3 of the D-pad step. (Stock treats any tilt like a D-pad press.)
+				// D-pad and keyboard keep their fixed steps below.
+#define MAP_STICK_DIGITAL(x) false
+				{
+					CPad *pad = CPad::GetPad(0);
+					float sx = pad->GetAnalogueLeftRight() / 128.0f, sy = pad->GetAnalogueUpDown() / 128.0f;
+					bool digital = pad->GetUp() || pad->GetDown() || pad->GetLeft() || pad->GetRight() ||
+					               pad->GetDPadUp() || pad->GetDPadDown() || pad->GetDPadLeft() || pad->GetDPadRight();
+					if (!digital && (sx != 0.0f || sy != 0.0f) && CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
+						const float MAP_STICK_SPEED = 10.0f;
+						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
+							m_fMapCenterX -= MENU_X(sx * Abs(sx) * MAP_STICK_SPEED);
+						m_fMapCenterY -= MENU_Y(sy * Abs(sy) * MAP_STICK_SPEED);
+						m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
+						m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
+						m_bShowMouse = false;
+					}
+				}
+#else
+#define MAP_STICK_DIGITAL(x) (x)
+#endif
+
 				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY < m_nMouseOldPosY || CPad::GetPad(0)->GetUp() ||
-					CPad::GetPad(0)->GetDPadUp() || CPad::GetPad(0)->GetAnalogueUpDown() < 0) {
+					CPad::GetPad(0)->GetDPadUp() || MAP_STICK_DIGITAL(CPad::GetPad(0)->GetAnalogueUpDown() < 0)) {
 					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
 						if ((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) + SCREEN_HEIGHT/2 > m_fMapCenterY)
 							m_fMapCenterY += MENU_Y(15.f);
@@ -3653,7 +3677,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 
 				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY > m_nMouseOldPosY || CPad::GetPad(0)->GetDown() ||
-					CPad::GetPad(0)->GetDPadDown() || CPad::GetPad(0)->GetAnalogueUpDown() > 0) {
+					CPad::GetPad(0)->GetDPadDown() || MAP_STICK_DIGITAL(CPad::GetPad(0)->GetAnalogueUpDown() > 0)) {
 					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
 						if (SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) < m_fMapCenterY)
 							m_fMapCenterY -= MENU_Y(15.f);
@@ -3662,7 +3686,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 
 				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX < m_nMouseOldPosX || CPad::GetPad(0)->GetLeft() ||
-					CPad::GetPad(0)->GetDPadLeft() || CPad::GetPad(0)->GetAnalogueLeftRight() < 0) {
+					CPad::GetPad(0)->GetDPadLeft() || MAP_STICK_DIGITAL(CPad::GetPad(0)->GetAnalogueLeftRight() < 0)) {
 					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
 						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2 > m_fMapCenterX)
 							m_fMapCenterX += MENU_X(15.f);
@@ -3681,7 +3705,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 
 				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX > m_nMouseOldPosX || CPad::GetPad(0)->GetRight() ||
-					CPad::GetPad(0)->GetDPadRight() || CPad::GetPad(0)->GetAnalogueLeftRight() > 0) {
+					CPad::GetPad(0)->GetDPadRight() || MAP_STICK_DIGITAL(CPad::GetPad(0)->GetAnalogueLeftRight() > 0)) {
 					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
 						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)) < m_fMapCenterX)
 							m_fMapCenterX -= MENU_X(15.f);
@@ -3690,6 +3714,8 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 			}
 
+
+#undef MAP_STICK_DIGITAL
 
 			if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10)
 				lastMapTick = CTimer::GetTimeInMillisecondsPauseMode();
@@ -4481,6 +4507,13 @@ CMenuManager::UserInput(void)
 				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 
 		}
+#ifdef PAD_TUNING
+		// pad: Circle on the pause menu resumes the game, like Start
+		if (m_nCurrScreen == MENUPAGE_PAUSE_MENU && !m_bGameNotLoaded && CPad::GetPad(0)->GetCircleJustDown()) {
+			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
+			RequestFrontEndShutDown();
+		}
+#endif
 		if (CPad::GetPad(0)->GetBackJustDown() || CPad::GetPad(0)->GetEscapeJustDown()) {
 			if (m_nCurrScreen != MENUPAGE_START_MENU && m_nCurrScreen != MENUPAGE_PAUSE_MENU && m_nCurrScreen != MENUPAGE_CHOOSE_SAVE_SLOT
 				&& m_nCurrScreen != MENUPAGE_SAVE_CHEAT_WARNING && m_nCurrScreen != MENUPAGE_SAVING_IN_PROGRESS

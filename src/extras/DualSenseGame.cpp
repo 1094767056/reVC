@@ -26,6 +26,7 @@
 #include "DMAudio.h"
 #include "Explosion.h"
 #include "CutsceneMgr.h"
+#include "GitSHA1.h"
 #ifdef DEBUGMENU
 #include "debugmenu.h"
 #endif
@@ -435,6 +436,13 @@ DualSenseGame_Explosion(int type, float x, float y, float z)
 void
 DualSenseGame_Update(bool inFrontendOnly)
 {
+	static bool announced = false;
+	if(!announced) {
+		// which build is running (handy when the same tree is built on several machines)
+		printf("[DualSenseFX] reVC build %s\n", g_GIT_SHA1);
+		fflush(stdout);
+		announced = true;
+	}
 	DualSenseFX::Facts f;
 	if(inFrontendOnly)
 		DualSenseFX::ResetFacts(f); // main menu before a game is loaded: inGame = false
