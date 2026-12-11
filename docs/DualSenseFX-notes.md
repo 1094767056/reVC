@@ -1,7 +1,6 @@
 # DualSenseFX for reVC: handoff notes
 
-Status as of 10 Dec 2026. Phases 1–3 are done and tested on Linux (ThinkStation, DualSense over USB, SDL 3.4.2).
-Phase 4a (HD haptics over USB audio) is written and compile-checked but **not yet tested on the pad**. Phase 4b (speaker) has not been started.
+Status as of 11 Dec 2026: all features (lightbar, LEDs, adaptive triggers, rumble, HD haptics and the pad speaker over USB audio, pad controls) are done and tested in game on **Linux** (ThinkStation, SDL 3.4.2), **Windows 10** (GL3 + GLFW + OpenAL) and **macOS** (Mac mini M4, SDL 3.4.22), with the DualSense on USB. Bluetooth is still untested. The phase sections below are the history, oldest first; Phase 7 is Windows and Phase 8 is macOS.
 
 ## Goals and ground rules
 
@@ -100,11 +99,12 @@ All settings are saved immediately to `reVC.ini`, in the `[DualSense]` and `[Pad
 
 ## Tested vs not tested
 
-- **Tested in game:** lightbar, LEDs, weapon triggers and rumble, vehicle triggers and rumble, ABS, analog/two-stage throttle, siren gesture, emergency vehicle colours, lock-on and re-targeting, L2 camera, auto-follow and turn-to-run, Malibu Club lights, SDL3 path.
+- **Tested in game:** lightbar, LEDs, weapon triggers and rumble, vehicle triggers and rumble, ABS, analog/two-stage throttle, siren gesture, emergency vehicle colours, lock-on and re-targeting, L2 camera, auto-follow and turn-to-run, Malibu Club lights, SDL3 path, HD haptics, phone calls and ringing on the pad speaker, unplug/replug, sniper L2 release.
+- **Platforms tested (USB):** Linux, Windows 10 (GL3 Debug build), macOS on Apple Silicon (gmake Debug build).
 - **Not confirmed:**
   - The DualSense controller type icons in prompts, and the full set of prompts.
-  - Bluetooth: the effects packet differs over BT (CRC), and SDL should handle that.
-  - Windows and macOS builds.
+  - Bluetooth: the effects packet differs over BT (CRC), and SDL should handle that. No haptics or speaker over BT by design.
+  - Release builds in game; the Windows D3D9 (XInput) build; an Xcode build (see Phase 8: hardened runtime).
 
 ## Open items
 
@@ -213,11 +213,80 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
   - **macOS (Phase 8):** upstream has first-class macOS support. `reVC.ini` lives in the user files folder (`GetMacOSUserFilesFolder()`), which our settings use through the same `ini` object.
   - `LIBRW_SDL2` builds (Android, Switch, optional elsewhere) link SDL2 directly. Our module would then `dlopen` a second SDL (SDL3) into the same process. To check before anyone builds DualSenseFX with `LIBRW_SDL2`: possibly reuse the linked SDL2 instead.
 
+## Phase 7: Windows 10 build (11 Dec 2026)
+
+**Status:** Debug build compiles, links and runs; the test list below passed in game (11 Dec 2026).
+
+- **Backend:** the same as Linux, platform `win-amd64-librw_gl3_glfw-oal` (librw GL3 + GLFW + OpenAL), so the `glfw.cpp` pad hooks carry over unchanged. The stock D3D9 build can come later.
+- **The XInput deadzone note from Phase 6 doesn't apply to this build:** `config.h` only defines `XINPUT` when `RW_GL3` is off, so the GL3 build never calls `CPad::AffectFromXinput`. Check it when the D3D9 build is done.
+- **No port was needed:** the module already had the Windows paths (`LoadLibraryA`/`GetProcAddress`, `SDL3.dll` then `SDL2.dll`, the "Wireless Controller" device name). The ALSA driver choice, the Wayland fix and `dl` are all Linux-only.
+- **Toolchain on this PC:** only **VS2019 Enterprise 16.5** is installed (no VS2022). Also Windows SDK 10.0.18362, Git for Windows 2.43, and the bundled `premake5.exe` (5.0.0-beta8). The solution is generated with `premake5 vs2019 --with-librw --glfwdir64=vendor/glfw-3.4.bin.WIN64`. Upstream's Windows CI uses vs2019 too. VS 16.5 is from 2020: update it to 16.11, or install VS2022 with "Desktop development with C++", if the old compiler causes trouble.
+- **Dependencies (local only, listed in `.git/info/exclude`, not committed):**
+  - `vendor/glfw-3.4.bin.WIN64`: GLFW 3.4 has both `lib-vc2019` and `lib-vc2022`, and premake picks `lib-vc20xx` from the action. GLFW 3.3.x has no `lib-vc2022`.
+  - `vendor/SDL3-3.4.2-win32-x64/SDL3.dll` (the same SDL version as on Linux).
+  - `OpenAL32.dll` and `libmpg123-0.dll` come from `vendor/openal-soft/dist/Win64` and `vendor/mpg123/dist/Win64`.
+- **Git on Windows:**
+  - `core.autocrlf false` and `core.filemode false`, in the repo and in all four submodules.
+  - `safe.directory` entries for `F:/reVC` and its four submodules. Git for Windows reports "dubious ownership" on the drive shared with Linux.
+  - The checkout keeps LF line endings; MSVC is fine with that.
+- **Helper script `Claude outputs\phase7-win.cmd`** (CRLF, not in the repo). Run it from `F:\reVC`:
+  - `check`: lists VS instances, MSBuild, the Windows SDK and Git, sets the git settings above, checks the dependencies, the pad's PnP devices, and Steam/DS4Windows/DSX/HidHide/ViGEm.
+  - `fetch`: downloads GLFW 3.4 and SDL3 3.4.2 from GitHub releases. It unpacks with `tar -xmf`; plain `-xf` fails with "Can't restore time" on this drive.
+  - `gen`: premake for VS2022 if it has the C++ x64 tools, else VS2019. `set REVC_VS=2019` (or `2022`) forces one.
+  - `build [Debug|Release]`: msbuild. The full log goes to `build\win-<cfg>.log`.
+  - `deploy "<gamedir>" [cfg]`: copies the exe, pdb, SDL3/OpenAL/mpg123 DLLs and the newer files from `gamefiles\`. It stops if `reVC.exe` is running.
+  - `run "<gamedir>"`: sets `REVC_DUALSENSE_DEBUG=1`, sends stdout to `<gamedir>\reVC-ds.log`, and prints the `[DualSenseFX]` lines when the game exits.
+- **Logs:** `reVC.exe` is a WindowedApp with no console. Either redirect stdout (what `run` does), or start it with `-console` (non-`MASTER` builds only).
+- **Build result:** Debug builds with warnings only, mostly upstream and librw ones.
+  - `LNK4098 defaultlib 'MSVCRT' conflicts`: the prebuilt GLFW uses the release C runtime, our Debug build uses the debug one. Harmless, because GLFW passes no CRT objects across.
+  - `PlayerPed.cpp(838): unreferenced label 'spentAmmoCheck'`: to tidy up.
+- **Code changes for Windows** (log hints only; committed later as "Windows: log hints …"):
+  - `DualSenseAudio.cpp` (`WarnStereo`): if the pad's speaker gives fewer than 4 channels, set it to Quadraphonic in the Sound control panel (Configure; 48000 Hz under Advanced).
+  - `DualSenseFX.cpp`: if sending effects fails, DS4Windows/HidHide or Steam Input is probably holding the pad.
+- **Game folder `D:\Program Files (x86)\Rockstar Games\reVC`:**
+  - Its game files are **read-only**, so `xcopy` failed with "Access denied" even as administrator. `deploy` now uses `xcopy /R` and clears the flag on `reVC.exe`.
+  - Program Files isn't writable for normal users, and an x64 exe gets no UAC VirtualStore redirect, so `reVC.ini` (all DualSense and pad settings) and saves can't be written. The fix is `icacls "<gamedir>" /grant "%USERNAME%":(OI)(CI)M /T` from an admin prompt, or a copy of the game outside Program Files. **Check that settings changes are still there after a restart.**
+- **The pad on Windows 10 (USB):** it shows up as "Speakers (DualSense Wireless Controller)" and "Headset Microphone (DualSense Wireless Controller)" (audio), plus HID game controller, MEDIA and USB composite devices. The name check matches it. Steam, DS4Windows, HidHide and ViGEm were not running. Windows may make the pad the default output when it's plugged in; keep the PC speakers as default, or the game's OpenAL sound goes to the pad.
+
+**Test plan (Windows):**
+1. **Startup log:** SDL3 is loaded, the pad is found, and `haptics: using "Speakers (DualSense Wireless Controller)" (4 ch, 48000 Hz)` appears. If it shows 2 channels, switch the speaker to Quadraphonic.
+2. **Lightbar and player LEDs:** menu cycle, health, wanted stars.
+3. **Triggers:** weapon feel, two-stage throttle.
+4. **Rumble:** with "Rumble through haptics" off, then on again (HID release).
+5. **Haptics:** test cues (left/right/sweep), guns, punches, engine buzz.
+6. **Speaker:** "Speaker: test tone", then a phone call and the ringing on the pad.
+7. **Unplug and replug** USB mid-game.
+8. **Pad input through GLFW on Windows** (DirectInput + `gamecontrollerdb.txt`): sticks, analog triggers, modern layout, lock-on, auto-follow.
+
+## Phase 8: macOS on Apple Silicon (started 11 Dec 2026)
+
+**Status:** builds and runs on the Mac mini M4 (Debug, gmake). Everything on the test list works in game after the controller-database fix below: lightbar/LEDs, triggers, rumble, haptics, phone call on the pad speaker, unplug/replug, sniper L2 release.
+
+**Answers to the open macOS questions:**
+- **CoreAudio exposes the pad with 4 channels** without any Audio MIDI Setup change: `haptics: using "DualSense Wireless Controller" (4 ch, 48000 Hz, 512-frame buffer)`, driver `coreaudio`. Haptics on 3–4 and speaker on 1–2, as elsewhere.
+- **Apple's controller support didn't get in the way.** The PS button raised a macOS prompt to let the app override it; once accepted, PS opens our debug menu. `SDL_JOYSTICK_MFI=0` wasn't needed. GLFW and SDL share the pad fine (SDL's HIDAPI opens it non-exclusively on macOS).
+- **No Input Monitoring permission** was asked for.
+- SDL is loaded from the app bundle (`@executable_path/../Frameworks/libSDL3.0.dylib`), so the app runs without Homebrew's SDL3.
+
+- **Build:** upstream's gmake path, platform `macosx-arm64-librw_gl3_glfw-oal`, with GLFW, OpenAL Soft and mpg123 from Homebrew. Use Homebrew's `premake5` (5.0.0); the `premake5` in the repo root is a Linux binary. The build makes `bin/macosx-arm64-librw_gl3_glfw-oal/<Cfg>/reVC.app` and copies `gamefiles/` into its Resources, so `ps5btns.txd` comes along. Settings and saves go to `~/Library/Application Support/reVC/`.
+- **SDL3:** Homebrew `sdl3`, loaded with dlopen. The loader now tries `@executable_path/../Frameworks/libSDL3.0.dylib` first, and the helper script copies Homebrew's dylib there and re-signs the app (ad hoc), so the bundle works without Homebrew.
+- **CoreAudio channel check (fixed before the first build):** SDL3's CoreAudio backend reads the device's real channel count from its stream configuration, but opens an AudioQueue with the requested 4 channels (Quadraphonic layout) and lets CoreAudio convert. So "open it and check", which is right for ALSA and WASAPI, would always pass on a Mac and could downmix the haptics into the speaker. `ServerMixes()` now trusts the pre-open count for `coreaudio`, like PipeWire/PulseAudio. A 2-channel pad gets a log hint for Audio MIDI Setup (Output Format 4 ch 48 kHz, Configure Speakers → Quadraphonic).
+- **SDL's HIDAPI on macOS opens devices non-exclusively**, so GLFW should keep getting pad input. To confirm in game.
+- **Apple's GameController framework:** SDL3's MFi driver is on by default. If the lightbar fights us or the pad shows up twice, start with `SDL_JOYSTICK_MFI=0` (an SDL hint read from the environment). The PS button may open Launchpad/Games instead of the debug menu (System Settings → Game Controllers); Ctrl-M still opens it.
+- **First run (11 Dec 2026):** builds and runs. Lightbar, debug menu and haptics work. The PS button triggered a macOS "override" request; after accepting it, PS opens our debug menu.
+- **Right stick stuck "up" (fixed):** the bundled `gamefiles/gamecontrollerdb.txt` had an old macOS entry for the USB DualSense GUID `030000004c050000e60c000000010000` ("Sony DualSense") with `righty:a3`, which is the L2 axis (−1 at rest). The camera pointed at the sky and bikes did wheelies; cars ignore that axis. Replaced with the current SDL_GameControllerDB line (`righty:a5`). GLFW on macOS orders axes by HID usage: X, Y, Z, Rx, Ry, Rz = LX, LY, RX, L2, R2, RY.
+- **Premake:** Homebrew's premake 5.0.0 (stable) dropped `flags {}`, which upstream's `premake5.lua` still uses. `phase8-mac.sh fetch` puts 5.0.0-beta8 into `vendor/premake-5.0.0-beta8-macosx/` (local only, in `.git/info/exclude`).
+- **Xcode builds (not tried):** upstream's Xcode Release config enables the hardened runtime, whose library validation would likely refuse to `dlopen` an SDL3 dylib signed by someone else. Embed and sign SDL3 with the app there, or add the `com.apple.security.cs.disable-library-validation` entitlement. The gmake build is ad-hoc signed without the hardened runtime, so it's unaffected.
+- **Helper script `Claude outputs/phase8-mac.sh`:** `check`, `deps`, `gen`, `build [debug|release]` (log in `build/mac-<cfg>.log`), `run [cfg] [gamedir]` (starts the built app from the game folder, default `~/Desktop/reVC`; stdout to `build/mac-run.log`, then the `[DualSenseFX]` lines), `install [cfg] [gamedir]` (copies `reVC.app` into the game folder for Finder), `pad` (USB and CoreAudio channel count). `build` also syncs `gamefiles/` into the app and re-signs it, because premake only copies them when the binary is relinked. Nothing needs to be copied into the game folder: the app finds the game beside itself, in the current folder, from `reVC.ini`, or with a folder picker, and reads `gamefiles/` from inside the bundle. Note for zsh: don't paste `# comments` after commands (interactive comments are off by default).
+
 ## Wrap-up fixes after Windows + macOS (11 Dec 2026)
 
 - **Sniper / scope L2 release:** the camera now continues from where the scope looked (heading and pitch). `CPad::ApplyPadAimMode` leaves the scope camera alone and only remembers its look direction (`CPad::bScopeExitPending` …), and `Process_FollowPedWithMouse` starts from it on its first frame. Writing into the scope camera did not work: if the switch back happened a frame later, `Process_Sniper` ran once more with `ResetStatics` and reset to level. "Log auto-follow" also prints `[ScopeExit]` lines.
-- **Malibu Club player LEDs:** one step per half beat (240 ms) instead of 60 ms, and a new pattern every 2 bars: centre→edges, sweep L→R, edges→centre, sweep R→L, ping-pong, fill/empty, alternate (`gLedPatterns`). The end-of-phrase strobe is 120 ms on/off. The preview runs 16 s.
-- **Windows / macOS log hints** committed (pad held by another app; how to give the pad 4 audio channels: Windows Quadraphonic, macOS Audio MIDI Setup 4 ch 48 kHz). On macOS, SDL3 is loaded from `reVC.app/Contents/Frameworks` first, and the `coreaudio` driver gets the same channel check as PipeWire.
+- **Malibu Club:** 105 BPM (an 80s groove, was ~125). The player LEDs take one step per beat (was 60 ms) and change pattern every 2 bars: centre→edges, sweep L→R, edges→centre, sweep R→L, ping-pong, fill/empty, alternate (`gLedPatterns`). The end-of-phrase strobe is ~143 ms on/off. The preview runs 16 s.
+- **ABS:** the brake trigger no longer rattles whenever the wheels lock. Only on a (nearly) full press (`ABS_FULL_PRESS` 0.92) with locked wheels, a faint buzz in the last part of the travel (zone 7, strength 1, 8 Hz). The pumping is rumble / haptic pulses (60 ms on/off, growing with speed). Partial-press wheel scrub is 30 % softer.
+- **Menus (`PAD_TUNING`):** Circle on the pause menu resumes the game. The map's left stick is analog (speed ∝ deflection², full tilt = 2/3 of the D-pad step; stock moved a full step for any tilt).
+- **Startup log** prints the running build's git hash (`[DualSenseFX] reVC build …`), to tell builds apart across machines.
+- **Windows / macOS code changes** committed (log hints, bundled SDL3 path, CoreAudio channel check, the macOS `gamecontrollerdb.txt` fix) (pad held by another app; how to give the pad 4 audio channels: Windows Quadraphonic, macOS Audio MIDI Setup 4 ch 48 kHz). On macOS, SDL3 is loaded from `reVC.app/Contents/Frameworks` first, and the `coreaudio` driver gets the same channel check as PipeWire.
 - **Moving the folder between machines** (whole-folder copies via a shared drive): `build/` holds the last machine's project files, so run that platform's premake step after each copy. premake now skips macOS `._*` metadata files (`removefiles { "src/**/._*" }`).
 
 ## Phase 4 plan (agreed)
