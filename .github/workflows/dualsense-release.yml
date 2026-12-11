@@ -49,8 +49,11 @@ jobs:
       - name: Build SDL3 ${{ env.SDL3_VERSION }}
         run: |
           git clone --depth 1 --branch "release-$SDL3_VERSION" https://github.com/libsdl-org/SDL.git sdl3-src
+          # reVC only uses SDL's gamepad and audio parts (GLFW makes the window), so build it
+          # without window systems: a "console build" needs no X11/Wayland libraries
           cmake -S sdl3-src -B sdl3-build -DCMAKE_BUILD_TYPE=Release \
-            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF
           cmake --build sdl3-build -j"$(nproc)"
           ls -l sdl3-build/libSDL3.so*
 
@@ -133,7 +136,8 @@ jobs:
 
   macos:
     name: macOS Apple Silicon
-    runs-on: macos-14
+    # macos-14 was retired on 2 Nov 2026; Homebrew's libraries here need macOS 15+
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -179,6 +183,10 @@ jobs:
           for f in "$FW"/*.dylib; do codesign --force --sign - "$f"; done
           codesign --force --sign - "$APP"
           codesign --verify --verbose "$APP"
+          echo "--- minimum macOS of each binary:"
+          for f in "$APP/Contents/MacOS/reVC" "$FW"/*.dylib; do
+            echo "$(basename "$f"): $(vtool -show-build "$f" 2>/dev/null | awk '/minos/ {print $2; exit}')"
+          done
 
       - name: Package
         run: |
@@ -222,7 +230,7 @@ jobs:
           |---|---|
           | \`reVC-${TAG}-linux-x64.tar.gz\` | Linux x64 (needs GLFW, OpenAL and mpg123 from your distribution; SDL3 is included) |
           | \`reVC-${TAG}-windows-x64.zip\` | Windows 10/11 x64 |
-          | \`reVC-${TAG}-macos-arm64.zip\` | macOS 14+ on Apple Silicon (not signed by Apple: right-click → Open the first time) |
+          | \`reVC-${TAG}-macos-arm64.zip\` | macOS 15+ on Apple Silicon (not signed by Apple: right-click → Open the first time) |
 
           Connect the DualSense with a USB data cable. Bluetooth isn't supported yet.
 

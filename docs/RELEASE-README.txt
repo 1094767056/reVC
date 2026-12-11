@@ -30,7 +30,7 @@ Windows (x64)
   written there: move the game to a normal folder or run reVC as administrator.
   Close Steam Input, DS4Windows and HidHide if the effects don't reach the controller.
 
-macOS (Apple Silicon, macOS 14 or newer)
+macOS (Apple Silicon, macOS 15 or newer)
   Put reVC.app in the game folder. The app isn't signed by Apple: the first time,
   right-click it and choose Open (or run: xattr -dr com.apple.quarantine reVC.app).
   When the PS button is first pressed, allow the app to use it.
