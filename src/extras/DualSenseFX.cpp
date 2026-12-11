@@ -254,6 +254,7 @@ Load()
 		{ "SDL3.dll", 3 },
 		{ "SDL2.dll", 2 },
 #elif defined(__APPLE__)
+		{ "@executable_path/../Frameworks/libSDL3.0.dylib", 3 },   // bundled in reVC.app
 		{ "libSDL3.0.dylib", 3 },
 		{ "libSDL3.dylib", 3 },
 		{ "/opt/homebrew/lib/libSDL3.0.dylib", 3 },
@@ -831,6 +832,9 @@ SendRaw(const DS5Effects &fx)
 #elif defined(_WIN32)
 		DSLOG("On Windows this usually means another program holds the DualSense exclusively "
 		      "(DS4Windows/HidHide, or Steam Input). Close it or turn its PlayStation support off, then replug the pad.");
+#elif defined(__APPLE__)
+		DSLOG("On macOS this usually means another app holds the DualSense (Steam, PS Remote Play, DSX-style tools). "
+		      "Quit it and replug the pad. Start reVC with SDL_JOYSTICK_MFI=0 to keep Apple's GameController path out of it.");
 #endif
 		DSLOG("effects disabled until the controller is reconnected");
 	}

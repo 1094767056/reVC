@@ -176,13 +176,16 @@ InitAudio()
 
 // With a sound server (PipeWire, PulseAudio) the device's channel count is reported
 // before opening, and opening always "succeeds" with 4 channels because the server
-// downmixes. Direct backends (ALSA, WASAPI, CoreAudio...) are the other way round: the
-// count may just be a default until the device is opened, and opening tells the truth.
+// downmixes. CoreAudio behaves the same way: SDL reads the real count from the device's
+// stream configuration, but opens an AudioQueue with whatever we ask for and lets
+// CoreAudio convert. Direct backends (ALSA, WASAPI) are the other way round: the count
+// may just be a default until the device is opened, and opening tells the truth.
 static bool
 ServerMixes()
 {
 	const char *drv = GetCurrentDriver ? GetCurrentDriver() : nullptr;
-	return drv && (strcmp(drv, "pipewire") == 0 || strcmp(drv, "pulseaudio") == 0);
+	return drv && (strcmp(drv, "pipewire") == 0 || strcmp(drv, "pulseaudio") == 0 ||
+	               strcmp(drv, "coreaudio") == 0);
 }
 
 // =====================================================================
@@ -573,6 +576,9 @@ WarnStereo(const char *name, int channels)
 #elif defined(_WIN32)
 	DALOG("haptics: set the controller's speaker to 4 channels: Control Panel -> Sound -> Playback -> "
 	      "\"Speakers (... Wireless Controller)\" -> Configure -> Quadraphonic (and Advanced -> 48000 Hz).");
+#elif defined(__APPLE__)
+	DALOG("haptics: open Audio MIDI Setup, select \"DualSense Wireless Controller\", set Output Format to "
+	      "4 ch 48.0 kHz, then Configure Speakers -> Quadraphonic. Replug the pad if it still shows 2 channels.");
 #endif
 }
 
