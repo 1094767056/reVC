@@ -176,6 +176,15 @@ These work with any controller, not just a DualSense.
 
 ## Building and installing
 
+### Ready-made downloads
+
+The [Releases page](https://github.com/1094767056/reVC/releases) has builds for Linux x64,
+Windows x64 and macOS (Apple Silicon). Unpack the one for your system into your Vice
+City folder. The `README-DualSense.txt` inside lists the few extra steps, such as the
+libraries to install on Linux and the first-start prompt on macOS.
+
+The rest of this section is for building it yourself.
+
 Clone with submodules and use the GL3 + GLFW + OpenAL backend (`librw_gl3_glfw-oal`)
 on all three platforms. After building, copy the executable **and the contents of
 `gamefiles/`** into your Vice City folder. `gamefiles/` includes the DualSense button
@@ -369,5 +378,10 @@ shows the build's git hash.
   - `MODERN_GAMEPAD_LAYOUT`, `RIGHT_STICK_SNIPER_AIM`, `VICE_TARGET_COLOURS` (coral and
     violet lock-on marker), `CONTROLLER_TYPE_SETTING`, `TRIANGLE_AND_CIRCLE_BACK_BUTTON`.
   - With all of them off, the build behaves like stock reVC.
+- **Releases:** `.github/workflows/dualsense-release.yml` builds all three platforms on
+  GitHub. Pushing a `dualsense-v*` tag publishes a release; "Run workflow" builds any branch
+  for testing (the downloads are under the run's Artifacts). The Linux build is made on
+  Ubuntu 22.04 with SDL3 bundled in `lib/` (RUNPATH `$ORIGIN/lib`). The macOS app bundles
+  GLFW, OpenAL, mpg123 and SDL3, and the build fails if any Homebrew path is left in it.
 - **History and design notes:** `docs/DualSenseFX-notes.md` has every phase, decision,
   gotcha and test result.

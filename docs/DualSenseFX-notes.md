@@ -326,6 +326,18 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - Setting `ResprayFlash` (default on), debug menu "Pay'n'Spray flash" and "Preview Pay'n'Spray" (the current car's paint, or a table colour on foot).
 - Offline packet capture: navy 20,30,70 → 44,66,153; black → 115,115,115; red unchanged; LED dot sweeps both ways; health colour returns at 2.5 s.
 
+## Publishing (11 Dec 2026)
+
+- **Repo:** the user's fork https://github.com/1094767056/reVC (credits to mrxenginner and the re3 team kept everywhere). Only `dualsense` and the `dualsense-v*` tags are pushed; `backup/dualsense-original`, `firetruck-notes` and `miami` stay local.
+- **Commit messages:** the user doesn't want the session link in them. A filter-branch removed the `Claude-Session:` line from all 26 commits (trees identical; Co-Authored-By kept), which re-pointed `dualsense-v1.0`. `dualsense-v1.1` was moved to the first public release commit (packaging on top of the tested features).
+- **Upstream workflows** (Android, Switch, MSVC x86/amd64, conan+cmake) are disabled in the fork's Actions settings instead of edited, so merges from upstream stay clean. The conan one would run on every push and asks for ubuntu-18.04, which no longer exists.
+- **`dualsense-release.yml`:**
+  - Linux: Ubuntu 22.04, SDL3 3.4.2 built from source, `lib/` + RUNPATH (tested locally: `dlopen("libSDL3.so.0")` from the executable finds the bundled copy from any working directory). GLFW, OpenAL and mpg123 come from the user's distribution.
+  - Windows: VS2022, GLFW 3.4 and SDL3 3.4.2 downloaded (the versions tested there).
+  - macOS: macos-14, Homebrew deps, premake beta8. All dylibs get `@rpath` IDs, the rpath is added if missing, and the job fails on any Homebrew path left. Ad-hoc signed.
+  - Each archive is meant to be unpacked into the game folder and has `README-DualSense.txt` (`docs/RELEASE-README.txt`).
+- **GLFW 3.3 headers vs 3.4 at runtime:** the Linux release is built against GLFW 3.3 (Ubuntu 22.04), but Fedora and Arch ship 3.4, which would bring back the Wayland crash/keyboard problem, because the X11 hint only compiled with 3.4 headers. Now `glfwPlatformSupported` is looked up with `dlsym` and the hint uses the 3.4 constants (0x00050003, 0x00060004). Tested: with 3.3.10 the lookup is absent and skipped; with a GLFW 3.4 build it's found, X11 is supported and the hint is accepted. This also makes source builds against 3.3 headers safe.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

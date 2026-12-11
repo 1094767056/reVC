@@ -35,7 +35,7 @@ OpenAL builds, controller on USB):
 SDL3 (or SDL2 2.0.16 or newer) is loaded at runtime when it's installed. Without SDL,
 or without a DualSense, the game behaves like stock reVC.
 
-**[Full guide: features, building on each platform, settings, troubleshooting →](docs/DualSenseFX.md)**
+**[Downloads for Linux, Windows and macOS →](https://github.com/1094767056/reVC/releases)** · **[Full guide: features, building on each platform, settings, troubleshooting →](docs/DualSenseFX.md)**
 
 ## Installation
 

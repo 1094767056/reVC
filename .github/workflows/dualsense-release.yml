@@ -1,0 +1,236 @@
+name: DualSense release
+
+# Builds reVC (GL3 + GLFW + OpenAL) with DualSense support for Linux, Windows and macOS.
+# - Pushing a tag "dualsense-v*" builds it and publishes a GitHub release with the three downloads.
+# - "Run workflow" (Actions tab) builds any branch or tag; the downloads appear under the run's
+#   Artifacts. Tick "publish" (with a dualsense-v* tag) to make a release from it too.
+
+on:
+  push:
+    tags: [ 'dualsense-v*' ]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag to build'
+        required: true
+        default: 'dualsense'
+      publish:
+        description: 'Publish a GitHub release (ref must be a dualsense-v* tag)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
+  SDL3_VERSION: '3.4.2'   # the version tested on Windows; built from source for Linux
+  GLFW_WIN_VERSION: '3.4'
+  PREMAKE_MAC_VERSION: '5.0.0-beta8'   # premake 5.0.0 stable can't read premake5.lua
+
+jobs:
+  linux:
+    name: Linux x64
+    # Ubuntu 22.04 (glibc 2.35) so the binary runs on most current distributions
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          submodules: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake patchelf \
+            libglfw3-dev libopenal-dev libmpg123-dev libgl-dev libx11-dev \
+            libasound2-dev libudev-dev libdbus-1-dev
+
+      - name: Build SDL3 ${{ env.SDL3_VERSION }}
+        run: |
+          git clone --depth 1 --branch "release-$SDL3_VERSION" https://github.com/libsdl-org/SDL.git sdl3-src
+          cmake -S sdl3-src -B sdl3-build -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build -j"$(nproc)"
+          ls -l sdl3-build/libSDL3.so*
+
+      - name: Build reVC
+        run: |
+          chmod +x premake5Linux printHash.sh
+          ./premake5Linux --with-librw gmake2
+          make -C build -j"$(nproc)" config=release_linux-amd64-librw_gl3_glfw-oal
+
+      - name: Package
+        run: |
+          NAME="reVC-${REF//\//-}-linux-x64"
+          D="dist/$NAME"
+          mkdir -p "$D/lib"
+          cp -r gamefiles/. "$D/"
+          cp bin/linux-amd64-librw_gl3_glfw-oal/Release/reVC "$D/"
+          cp -L sdl3-build/libSDL3.so.0 "$D/lib/"
+          # SDL is dlopen'ed by the game; RUNPATH makes it find the bundled copy first
+          patchelf --set-rpath '$ORIGIN/lib' "$D/reVC"
+          cp docs/RELEASE-README.txt "$D/README-DualSense.txt"
+          echo "--- reVC needs:"; ldd "$D/reVC" | grep -E "glfw|openal|mpg123|not found" || true
+          readelf -d "$D/reVC" | grep -E "RUNPATH|RPATH"
+          tar -C "$D" -czf "dist/$NAME.tar.gz" .
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/*.tar.gz
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    steps:
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          submodules: true
+
+      - name: Download GLFW and SDL3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest "https://github.com/glfw/glfw/releases/download/$env:GLFW_WIN_VERSION/glfw-$env:GLFW_WIN_VERSION.bin.WIN64.zip" -OutFile glfw.zip
+          Expand-Archive glfw.zip -DestinationPath vendor
+          Invoke-WebRequest "https://github.com/libsdl-org/SDL/releases/download/release-$env:SDL3_VERSION/SDL3-$env:SDL3_VERSION-win32-x64.zip" -OutFile sdl3.zip
+          Expand-Archive sdl3.zip -DestinationPath sdl3
+          Get-ChildItem -Recurse sdl3 -Filter SDL3.dll | Select-Object -First 1 | Copy-Item -Destination SDL3.dll
+          Get-Item SDL3.dll
+
+      - name: Build reVC
+        shell: pwsh
+        run: |
+          ./premake5.exe vs2022 --with-librw --no-full-paths "--glfwdir64=vendor/glfw-$env:GLFW_WIN_VERSION.bin.WIN64"
+          msbuild -m build/reVC.sln /property:Configuration=Release /property:Platform=win-amd64-librw_gl3_glfw-oal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "reVC-$($env:REF -replace '/','-')-windows-x64"
+          $d = "dist/$name"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item -Recurse gamefiles/* $d
+          Copy-Item bin/win-amd64-librw_gl3_glfw-oal/Release/reVC.exe $d
+          Copy-Item SDL3.dll $d
+          Copy-Item vendor/openal-soft/dist/Win64/OpenAL32.dll $d
+          Copy-Item vendor/mpg123/dist/Win64/libmpg123-0.dll $d
+          Copy-Item docs/RELEASE-README.txt "$d/README-DualSense.txt"
+          Compress-Archive -Path "$d/*" -DestinationPath "dist/$name.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.zip
+
+  macos:
+    name: macOS Apple Silicon
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          submodules: true
+
+      - name: Install dependencies
+        run: |
+          brew install glfw openal-soft mpg123 sdl3
+          mkdir -p premake
+          curl -fL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_MAC_VERSION/premake-$PREMAKE_MAC_VERSION-macosx.tar.gz"
+          tar -xzf premake.tar.gz -C premake
+          chmod +x premake/premake5
+          premake/premake5 --version
+
+      - name: Build reVC
+        run: |
+          chmod +x printHash.sh
+          premake/premake5 --with-librw gmake2
+          make -C build -j"$(sysctl -n hw.ncpu)" config=release_macosx-arm64-librw_gl3_glfw-oal
+
+      - name: Make the app self-contained
+        run: |
+          APP=bin/macosx-arm64-librw_gl3_glfw-oal/Release/reVC.app
+          FW="$APP/Contents/Frameworks"
+          mkdir -p "$FW" "$APP/Contents/Resources/gamefiles"
+          rsync -a gamefiles/ "$APP/Contents/Resources/gamefiles/"
+          # SDL3 is dlopen'ed (not linked), so premake doesn't bundle it; the game looks in Frameworks first
+          cp -f "$(brew --prefix sdl3)/lib/libSDL3.0.dylib" "$FW/"
+          chmod u+w "$FW"/*.dylib
+          # every bundled dylib gets an @rpath ID instead of its Homebrew path
+          for f in "$FW"/*.dylib; do install_name_tool -id "@rpath/$(basename "$f")" "$f"; done
+          # the linked dylibs are referenced as @rpath/...: make sure the executable has the rpath
+          otool -l "$APP/Contents/MacOS/reVC" | grep -q "@executable_path/../Frameworks" || \
+            install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/reVC"
+          # nothing may point at Homebrew any more
+          BAD=0
+          for f in "$APP/Contents/MacOS/reVC" "$FW"/*.dylib; do
+            echo "== $f"; otool -L "$f" | tail -n +2
+            if otool -L "$f" | tail -n +2 | grep -E "/opt/homebrew|/usr/local"; then BAD=1; fi
+          done
+          [ "$BAD" = 0 ] || { echo "Homebrew paths left in the app"; exit 1; }
+          for f in "$FW"/*.dylib; do codesign --force --sign - "$f"; done
+          codesign --force --sign - "$APP"
+          codesign --verify --verbose "$APP"
+
+      - name: Package
+        run: |
+          NAME="reVC-${REF//\//-}-macos-arm64"
+          mkdir -p "dist/$NAME"
+          ditto bin/macosx-arm64-librw_gl3_glfw-oal/Release/reVC.app "dist/$NAME/reVC.app"
+          cp docs/RELEASE-README.txt "dist/$NAME/README-DualSense.txt"
+          ditto -c -k --sequesterRsrc "dist/$NAME" "dist/$NAME.zip"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/*.zip
+
+  release:
+    name: Publish release
+    needs: [ linux, windows, macos ]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dualsense-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(inputs.ref, 'dualsense-v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$REF"
+          VERSION="${TAG#dualsense-v}"
+          cat > notes.md <<EOF
+          reVC with full PS5 DualSense support: lightbar, player LEDs, adaptive triggers, HD haptics, the controller speaker, gyro aiming, the touchpad map and modern pad controls.
+
+          **You need your own copy of GTA Vice City.** These downloads contain no game files: unpack the one for your system into your Vice City folder. The README-DualSense.txt inside has the details, and the [full guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/DualSenseFX.md) covers every feature and setting.
+
+          | Download | System |
+          |---|---|
+          | \`reVC-${TAG}-linux-x64.tar.gz\` | Linux x64 (needs GLFW, OpenAL and mpg123 from your distribution; SDL3 is included) |
+          | \`reVC-${TAG}-windows-x64.zip\` | Windows 10/11 x64 |
+          | \`reVC-${TAG}-macos-arm64.zip\` | macOS 14+ on Apple Silicon (not signed by Apple: right-click → Open the first time) |
+
+          Connect the DualSense with a USB data cable. Bluetooth isn't supported yet.
+
+          Built on [reVC](https://github.com/mrxenginner/reVC) by the re3 team, from mrxenginner's fork.
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "reVC DualSense $VERSION" --notes-file notes.md --verify-tag
+          fi
