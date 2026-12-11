@@ -35,10 +35,13 @@ runs exactly like stock reVC.
 | Taxi | Yellow |
 | Wasted / Busted / Mission passed | A red fade / a blue fade / gold flashes |
 | Malibu Club | Disco lights at 105 BPM. Low health and police lights still take priority. |
+| Pay'n'Spray | As the garage door opens, the lightbar blinks 5 times in the car's new paint colour. Dark paint is brightened but keeps its hue; black and grey show as a dim white. |
 
 ### Player LEDs
 
 - **Wanted stars:** the five LEDs fill from the centre outwards.
+- **Pay'n'Spray:** a "spray gun" dot passes across the LEDs with each blink, left to
+  right, then back.
 - **Malibu Club:** with no stars, the LEDs dance to the beat. They take one step per
   beat and change pattern every two bars: centre to edges, sweep left to right, edges to
   centre, sweep right to left, ping-pong, fill and empty, and alternate. Each phrase
@@ -280,11 +283,11 @@ Open it with **Ctrl+M** on the keyboard or the **PS button** on the controller. 
 controller, the D-pad moves, L1/R1 change page, Cross selects and Circle goes back.
 
 - **DualSense page:** each effect on its own (lightbar effects, armour glint, Malibu
-  Club lights, weapon/vehicle triggers, weapon/vehicle rumble, game shake, fire at
+  Club lights, Pay'n'Spray flash, weapon/vehicle triggers, weapon/vehicle rumble, game shake, fire at
   click and the click offset, rumble through haptics, damage/menu/pickup buzz, ring
   buzz) and every strength, plus gyro inversion (left/right, up/down). It also has tests (haptic test cues, explosion, speaker
   tone, weapon simulation, wanted/armour overrides, previews of the mission-passed,
-  wasted, busted and club animations) and diagnostics ("Print status", "Haptics: list
+  wasted, busted, club and Pay'n'Spray animations) and diagnostics ("Print status", "Haptics: list
   audio devices").
 - **Pad controls page:** look/aim sensitivity, look curve, right-stick deadzone,
   auto-aim and skipping cops, siren double-click, auto-follow (on/off, delay, speed),
@@ -297,7 +300,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
 `~/Library/Application Support/reVC/`).
 
 - **`[DualSense]`:** `Enabled`, `Intensity`, `Lightbar`, `PlayerLEDs`, `ArmourGlint`,
-  `ClubLights`, `Triggers`, `TriggerStrength`, `Rumble`, `RumbleStrength`,
+  `ClubLights`, `ResprayFlash`, `Triggers`, `TriggerStrength`, `Rumble`, `RumbleStrength`,
   `VehicleTriggers`, `VehicleRumble`, `GameShake`, `FireAtClick`, `ClickOffset`,
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
   `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,

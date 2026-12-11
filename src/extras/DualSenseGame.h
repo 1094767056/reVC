@@ -20,6 +20,8 @@ void DualSenseGame_PlayerMeleeHit(float damage, bool withWeapon); // CPed::Fight
 void DualSenseGame_FrontEndSound(int sound);                      // cDMAudio::PlayFrontEndSound
 void DualSenseGame_Explosion(int type, float x, float y, float z); // CExplosion::AddExplosion
 void DualSenseGame_PollInput();                                    // CPad::UpdatePads: gyro + touchpad
+class CVehicle;
+void DualSenseGame_Respray(CVehicle *veh);                         // CGarage: Pay'n'Spray done, door opening
 // Camera look from the gyro this frame (radians: dBeta > 0 turns left, dAlpha > 0 looks up),
 // 0 when gyro aiming doesn't apply. firstPerson: scope / first-person aim cameras, else the
 // on-foot follow camera. Returns true while the controller is being turned deliberately.
@@ -66,6 +68,8 @@ inline void DualSenseGame_PlayerMeleeHit(float, bool) {}
 inline void DualSenseGame_FrontEndSound(int) {}
 inline void DualSenseGame_Explosion(int, float, float, float) {}
 inline void DualSenseGame_PollInput() {}
+class CVehicle;
+inline void DualSenseGame_Respray(CVehicle *) {}
 inline bool DualSenseGame_GyroLook(bool, float *dBeta, float *dAlpha) { *dBeta = *dAlpha = 0.0f; return false; }
 inline bool DualSenseGame_MapTouch(float *, float *, float *, float *, float *, bool *) { return false; }
 

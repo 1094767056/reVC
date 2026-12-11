@@ -25,6 +25,7 @@
 #include "World.h"
 #include "VarConsole.h"
 #include "SaveBuf.h"
+#include "DualSenseGame.h"
 
 #define ROTATED_DOOR_OPEN_SPEED (0.015f)
 #define ROTATED_DOOR_CLOSE_SPEED (0.02f)
@@ -501,6 +502,7 @@ void CGarage::Update()
 						}
 					}
 					CenterCarInGarage(FindPlayerVehicle());
+					DualSenseGame_Respray(FindPlayerVehicle());	// DualSense lightbar shows the new paint (no-op without DUALSENSE_FX)
 				}
 				if (bTakeMoney) {
 					if (!CGarages::RespraysAreFree) {

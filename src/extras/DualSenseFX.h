@@ -185,6 +185,7 @@ struct Settings
 	bool playerLeds;     // drive the 5 player LEDs
 	bool armourGlint;    // periodic cyan sweep over the health colour while wearing armour
 	bool clubLights;     // disco lights on the lightbar inside the Malibu Club
+	bool resprayFlash;   // Pay'n'Spray: the lightbar blinks the new paint colour
 	bool triggers;       // adaptive trigger effects
 	int triggerStrength; // 0..200 %, scales trigger force (capped at the hardware max)
 	bool rumble;         // weapon rumble (motors)
@@ -300,6 +301,8 @@ void OnEvent(Event ev, float value = 0.0f);
 // An explosion the player should feel: intensity 0..1 (size and distance already
 // applied), pan -1 left .. +1 right relative to the camera.
 void OnExplosion(float intensity, float pan);
+// Pay'n'Spray finished (the door starts opening): the car's main paint colour, 0..255
+void OnRespray(uint8_t r, uint8_t g, uint8_t b);
 
 // Debug / testing helpers
 enum Preview

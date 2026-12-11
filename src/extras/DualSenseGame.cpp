@@ -28,6 +28,7 @@
 #include "CutsceneMgr.h"
 #include "GitSHA1.h"
 #include "Text.h"
+#include "VehicleModelInfo.h"
 #include "Font.h"
 #ifdef DEBUGMENU
 #include "debugmenu.h"
@@ -455,6 +456,14 @@ DualSenseGame_Update(bool inFrontendOnly)
 }
 
 void
+DualSenseGame_Respray(CVehicle *veh)
+{
+	if(!veh) return;
+	const RwRGBA &c = CVehicleModelInfo::ms_vehicleColourTable[veh->m_currentColour1];
+	DualSenseFX::OnRespray(c.red, c.green, c.blue);
+}
+
+void
 DualSenseGame_PollInput()
 {
 	DualSenseFX::PollInput();
@@ -534,6 +543,7 @@ DualSenseGame_LoadSettings()
 	ReadIniIfExists("DualSense", "PlayerLEDs", &s.playerLeds);
 	ReadIniIfExists("DualSense", "ArmourGlint", &s.armourGlint);
 	ReadIniIfExists("DualSense", "ClubLights", &s.clubLights);
+	ReadIniIfExists("DualSense", "ResprayFlash", &s.resprayFlash);
 	ReadIniIfExists("DualSense", "Triggers", &s.triggers);
 	ReadIniIfExists("DualSense", "Rumble", &s.rumble);
 	ReadIniIfExists("DualSense", "VehicleTriggers", &s.vehicleTriggers);
@@ -606,6 +616,7 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "PlayerLEDs", (int32)s.playerLeds);
 	StoreIni("DualSense", "ArmourGlint", (int32)s.armourGlint);
 	StoreIni("DualSense", "ClubLights", (int32)s.clubLights);
+	StoreIni("DualSense", "ResprayFlash", (int32)s.resprayFlash);
 	StoreIni("DualSense", "Triggers", (int32)s.triggers);
 	StoreIni("DualSense", "Rumble", (int32)s.rumble);
 	StoreIni("DualSense", "VehicleTriggers", (int32)s.vehicleTriggers);
@@ -797,6 +808,18 @@ static void DSPreviewPass(void) { DualSenseFX::StartPreview(DualSenseFX::PREVIEW
 static void DSPreviewWasted(void) { DualSenseFX::StartPreview(DualSenseFX::PREVIEW_WASTED); }
 static void DSPreviewBusted(void) { DualSenseFX::StartPreview(DualSenseFX::PREVIEW_BUSTED); }
 static void DSPreviewClub(void) { DualSenseFX::StartPreview(DualSenseFX::PREVIEW_CLUB); }
+static void
+DSPreviewRespray(void)
+{
+	// the current car's paint, or a random colour from the game's table on foot
+	if(FindPlayerVehicle())
+		DualSenseGame_Respray(FindPlayerVehicle());
+	else {
+		static int n = 0;
+		const RwRGBA &c = CVehicleModelInfo::ms_vehicleColourTable[(n++ * 37) % 95];
+		DualSenseFX::OnRespray(c.red, c.green, c.blue);
+	}
+}
 static void DSTestShot(void) { DualSenseFX::SimulateShot(); }
 static void DSListAudio(void) { DualSenseFX::ListAudioDevices(); }
 static void DSSpeakerTest(void) { DualSenseFX::SpeakerTestTone(); }
@@ -873,6 +896,7 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddVarBool8("DualSense", "Player LEDs", &s.playerLeds, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Armour glint", &s.armourGlint, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Malibu Club lights", &s.clubLights, DSChanged);
+	DebugMenuAddVarBool8("DualSense", "Pay'n'Spray flash", &s.resprayFlash, DSChanged);
 	DebugMenuAddVar("DualSense", "Override armour % (-10=off)", &gArmourOverride, nil, 10, -10, 100, nil);
 	DebugMenuAddVarBool8("DualSense", "Trigger FX", &s.triggers, DSChanged);
 	DebugMenuAddVar("DualSense", "Trigger strength %", (int32_t*)&s.triggerStrength, DSChanged, 10, 0, 200, nil);
@@ -937,6 +961,7 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddCmd("DualSense", "Preview wasted", DSPreviewWasted);
 	DebugMenuAddCmd("DualSense", "Preview busted", DSPreviewBusted);
 	DebugMenuAddCmd("DualSense", "Preview Malibu Club lights", DSPreviewClub);
+	DebugMenuAddCmd("DualSense", "Preview Pay'n'Spray", DSPreviewRespray);
 	DebugMenuAddCmd("DualSense", "Print status", DSStatus);
 #endif
 }

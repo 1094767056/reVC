@@ -318,6 +318,14 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Map zoom on the triggers (`PAD_TUNING`):** R2 in, L2 out, instead of R1/R2. Analog: size × 4^(depth × dt), so a full press doubles or halves it in about 0.5 s, centred on the screen. GLFW builds read `CPad::fTriggerDepth` (the pad state only has 0/255); other builds read `NewState` L2/R2. Mouse wheel and Page Up/Down keep the stock zoom.
 - **To check in game:** gyro direction (inversion toggles exist just in case), whether 100 % feels right in scopes, drift over a long session, the map gestures, and that a click on the map during a fade-in is ignored (handled only at full fade).
 
+### Pay'n'Spray flash (11 Dec 2026)
+
+- Hook `DualSenseGame_Respray(FindPlayerVehicle())` in `CGarage::Update`, case `GS_FULLYCLOSED` → `GS_OPENING` (the door starts opening, same moment as the "New engine and paint job" message). It also fires when the paint doesn't change (`bFixedColour` vehicles): "serviced" feedback.
+- Colour: `CVehicleModelInfo::ms_vehicleColourTable[m_currentColour1]` (main colour only). Lift: brightest channel to at least 0.6 with the hue kept. Greys (saturation < 0.15) and black go to 0.45 white.
+- Effect: 5 × (320 ms on, 180 ms off) over everything except wasted/busted, then back to normal. Player LEDs: one dot per blink, moving across the 5 LEDs (bit 0 = left), alternating direction.
+- Setting `ResprayFlash` (default on), debug menu "Pay'n'Spray flash" and "Preview Pay'n'Spray" (the current car's paint, or a table colour on foot).
+- Offline packet capture: navy 20,30,70 → 44,66,153; black → 115,115,115; red unchanged; LED dot sweeps both ways; health colour returns at 2.5 s.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

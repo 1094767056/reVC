@@ -479,6 +479,7 @@ DefaultSettings()
 	s.playerLeds = true;
 	s.armourGlint = true;
 	s.clubLights = true;
+	s.resprayFlash = true;
 	s.triggers = true;
 	s.triggerStrength = 100;
 	s.rumble = true;
@@ -538,6 +539,16 @@ static uint32_t gWBStartMs = 0;
 static uint32_t gMissionPassMs = 0;
 static bool gMissionPassActive = false;
 static Preview gPreview = PREVIEW_NONE;
+
+// Pay'n'Spray flash
+static const uint32_t RESPRAY_BLINKS = 5;
+static const uint32_t RESPRAY_BLINK_MS = 500;   // one blink: on, then off
+static const uint32_t RESPRAY_ON_MS = 320;
+static const float RESPRAY_MIN_LEVEL = 0.6f;    // brightest channel of a coloured paint, at least
+static const float RESPRAY_GREY_LEVEL = 0.45f;  // black / grey paint shows as this much white
+static bool gResprayActive = false;
+static uint32_t gResprayMs = 0;
+static Rgb gResprayCol;
 static uint32_t gPreviewStartMs = 0;
 
 static const uint32_t TICK_MS = 33;        // ~30 Hz
@@ -742,6 +753,29 @@ OnExplosion(float intensity, float pan)
 	gBlastStartMs = t;
 	gBlastUntilMs = t + 300 + (uint32_t)(500.0f * intensity);
 	PlayHaptic(HC_EXPLOSION, intensity, pan * 0.6f);   // no-op without audio haptics; HID path in ComposeEvents
+}
+
+void
+OnRespray(uint8_t r, uint8_t g, uint8_t b)
+{
+	if(!gSettings.enabled || !gSettings.resprayFlash) return;
+	Rgb c = { r / 255.0f, g / 255.0f, b / 255.0f };
+	float mx = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+	float mn = c.r < c.g ? (c.r < c.b ? c.r : c.b) : (c.g < c.b ? c.g : c.b);
+	// Dark paint barely lights an LED: lift it to a visible level, keeping the hue (dark
+	// navy stays blue). Black and greys come out as a dim white.
+	bool grey = mx < 0.02f || (mx - mn) / mx < 0.15f;
+	float minLevel = grey ? RESPRAY_GREY_LEVEL : RESPRAY_MIN_LEVEL;
+	if(mx < 0.02f)
+		c.r = c.g = c.b = minLevel;
+	else if(mx < minLevel) {
+		float k = minLevel / mx;
+		c.r *= k; c.g *= k; c.b *= k;
+	}
+	gResprayCol = c;
+	gResprayMs = NowMs();
+	gResprayActive = true;
+	DSVERBOSE("respray: paint %d,%d,%d -> lightbar %.2f,%.2f,%.2f", r, g, b, c.r, c.g, c.b);
 }
 
 void
@@ -1664,6 +1698,20 @@ Compose(const Facts &fIn, uint32_t t, PadState &out)
 					col = ArmourGlint(col, f.armour, t);
 			}
 			leds = useDiscoLeds ? discoLeds : StarLeds(stars);
+		}
+	}
+
+	// Pay'n'Spray: 5 blinks in the new paint colour, and a "spray gun" dot passing across
+	// the player LEDs, left to right then back, once per blink
+	if(gResprayActive) {
+		uint32_t el = t - gResprayMs;
+		if(el >= RESPRAY_BLINKS * RESPRAY_BLINK_MS) gResprayActive = false;
+		else if(f.inGame && !f.paused && f.wastedBusted == WB_PLAYING) {
+			uint32_t slot = el / RESPRAY_BLINK_MS, ph = el % RESPRAY_BLINK_MS;
+			col = ph < RESPRAY_ON_MS ? gResprayCol : COL_BLACK;
+			int pos = (int)(ph * 5 / RESPRAY_BLINK_MS);
+			if(slot % 2) pos = 4 - pos;
+			leds = (uint8_t)(1 << pos);   // bit 0 is the leftmost LED
 		}
 	}
 
