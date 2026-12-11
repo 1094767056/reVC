@@ -4,6 +4,8 @@ name: DualSense release
 # - Pushing a tag "dualsense-v*" builds it and publishes a GitHub release with the three downloads.
 # - "Run workflow" (Actions tab) builds any branch or tag; the downloads appear under the run's
 #   Artifacts. Tick "publish" (with a dualsense-v* tag) to make a release from it too.
+# - The release is published once Linux and Windows are built; the macOS job adds its download
+#   when a Mac runner is free (also via "Re-run failed jobs" on the release run).
 
 on:
   push:
@@ -212,17 +214,44 @@ jobs:
           name: macos-arm64
           path: dist/*.zip
 
+      - name: Add to the release
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dualsense-v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(inputs.ref, 'dualsense-v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$REF"
+          # the release job may still be creating the release: wait up to 30 minutes for it
+          for i in $(seq 1 60); do
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            echo "waiting for release $TAG ($i/60)"; sleep 30
+          done
+          sleep 20   # let the release job finish writing its text first
+          gh release upload "$TAG" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          bash .github/release-notes.sh "$TAG" "$GITHUB_REPOSITORY" > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          cat notes.md
+
   release:
     name: Publish release
-    needs: [ linux, windows, macos ]
+    # Linux + Windows are enough to publish: GitHub's Mac machines are often busy, and the
+    # macOS job adds its download to the release by itself whenever it gets to run
+    needs: [ linux, windows ]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dualsense-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(inputs.ref, 'dualsense-v'))
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          sparse-checkout: .github
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '*-x64'
           merge-multiple: true
 
       - name: Create or update the release
@@ -230,25 +259,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="$REF"
-          VERSION="${TAG#dualsense-v}"
-          cat > notes.md <<EOF
-          reVC with full PS5 DualSense support: lightbar, player LEDs, adaptive triggers, HD haptics, the controller speaker, gyro aiming, the touchpad map and modern pad controls.
-
-          **You need your own copy of GTA Vice City.** These downloads contain no game files: unpack the one for your system into your Vice City folder. The README-DualSense.txt inside has the details, and the [full guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/DualSenseFX.md) covers every feature and setting.
-
-          | Download | System |
-          |---|---|
-          | \`reVC-${TAG}-linux-x64.tar.gz\` | Linux x64 (needs GLFW, OpenAL and mpg123 from your distribution; SDL3 is included) |
-          | \`reVC-${TAG}-windows-x64.zip\` | Windows 10/11 x64 |
-          | \`reVC-${TAG}-macos-arm64.zip\` | macOS 15+ on Apple Silicon (not signed by Apple: right-click → Open the first time) |
-
-          Connect the DualSense with a USB data cable. Bluetooth isn't supported yet.
-
-          Built on [reVC](https://github.com/mrxenginner/reVC) by the re3 team, from mrxenginner's fork.
-          EOF
+          ls -l dist
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-              --title "reVC DualSense $VERSION" --notes-file notes.md --verify-tag
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "reVC DualSense ${TAG#dualsense-v}" --notes "Uploading..."
           fi
+          bash .github/release-notes.sh "$TAG" "$GITHUB_REPOSITORY" > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          cat notes.md
