@@ -35,7 +35,7 @@ cd build && make config=debug_linux-amd64-librw_gl3_glfw-oal
 | `src/peds/PlayerPed.cpp/.h`, `src/peds/Ped.cpp` | Pad lock-on (camera-relative targeting, D-pad target switching, re-target, body turn), pad turn-to-run |
 | `src/skel/glfw/glfw.cpp` | Trigger press point from the module, trigger depth, right-stick radial deadzone, analog pedals and two-stage throttle |
 | `src/core/ControllerConfig.cpp` | `MODERN_GAMEPAD_LAYOUT` defaults; prompt text built from the real binding (`GetPadButtonName`, `GetWideStringOfCommandKeys`) |
-| `src/core/Frontend.h/.cpp`, `MenuScreensCustom.cpp` | "Controller type" option on Options → Controls (DualSense icons via `LoadControllerButtonIcons`); centred "LABEL: VALUE" for that option |
+| `src/core/Frontend.h/.cpp`, `MenuScreensCustom.cpp` | "Controller type" option on Options → Controls (DualSense icons via `LoadControllerButtonIcons`); centred "LABEL: VALUE" for that option; the Options → Controls → DualSense page (`DUALSENSE_MENU`, logic in `DualSenseGame.cpp`); Circle resumes from the pause menu; analog map scrolling |
 | `src/text/Text.cpp` | English fallbacks for missing GXT keys (`FEC_DS5`, `FEC_TYP`, …) |
 | `src/extras/debugmenu.cpp` | Debug menu on the pad: PS toggles, D-pad navigates, L1/R1 page, Cross selects, Circle goes back |
 | `src/core/main.cpp`, `re3.cpp`, `src/control/Script4.cpp` | Hooks: update/shutdown, ini load/save, debug menu, mission passed |
@@ -62,15 +62,15 @@ The `config.h` defines are `DUALSENSE_FX` (the controller effects: lightbar, tri
   - Wanted level of 2 or more: red/blue police flash, faster with more stars. Six stars: a strobe.
   - Siren on: red/blue in police cars, red/white in ambulances, red/yellow in fire trucks. Taxis: yellow.
   - Wasted: red fade. Busted: blue fade. Mission passed: gold flashes.
-  - Malibu Club interior (`CGame::currArea == AREA_MALIBU_CLUB`): disco lights at about 125 BPM. Low health and police lights still win over it.
-- **Player LEDs:** wanted stars, filled from the centre outwards (`0x04, 0x0A, 0x15, 0x1B, 0x1F`). In the club they ripple with the beat while you have no stars.
+  - Malibu Club interior (`CGame::currArea == AREA_MALIBU_CLUB`): disco lights at 105 BPM. Low health and police lights still win over it.
+- **Player LEDs:** wanted stars, filled from the centre outwards (`0x04, 0x0A, 0x15, 0x1B, 0x1F`). In the club, with no stars, they step once per beat through patterns that change every 2 bars (`gLedPatterns`).
 - **Weapon triggers:** a per-class feel table (`gWeaponFeel`).
   - Effect modes: 0x21 resistance, 0x25 click, 0x26 vibration, 0x05 off.
   - Effects follow real events: a shot is detected when ammo drops, a melee hit when it connects. Also chainsaw rev, minigun spin, and a limp trigger on an empty clip.
   - The game's fire press point is moved onto the trigger's click ("Fire at click").
 - **Vehicles:**
   - Two-stage throttle: a light zone, then a wall (trigger zones `THROTTLE_WALL_START` 5 to `THROTTLE_WALL_END` 7), then full throttle.
-  - ABS pulse on the brake, scaled by pedal depth; landing bursts; skid and wheelspin rumble; siren tick.
+  - ABS only on a (nearly) full brake press with locked wheels: a faint trigger buzz deep in the travel, the pumping as rumble/haptic pulses. Landing bursts; skid and wheelspin rumble; siren tick.
   - The game's own pad shake is played too. GLFW builds never played it before.
 - **Pad controls:**
   - Modern layout. On foot: R2 fire, L2 lock-on, R1/L1 weapons, Square jump, Cross sprint, Circle phone/pick-up, Triangle enter/exit, L3 crouch, R3 look behind. In a car: R2 gas, L2 brake, Square radio, Cross handbrake, Circle drive-by, L3 horn (double-click for the siren), R3 sub-missions.
@@ -80,6 +80,8 @@ The `config.h` defines are `DUALSENSE_FX` (the controller effects: lightbar, tri
   - Tommy turns toward the left stick instead of strafing.
   - The camera eases behind him after about 1 s with the right stick idle. Running back toward the camera never swings it.
   - Holding fire, and for 0.6 s after, gives back PC strafing so hip-fire goes to the crosshair.
+
+User-facing description of all of this: `docs/DualSenseFX.md`.
 
 All settings are saved immediately to `reVC.ini`, in the `[DualSense]` and `[PadTuning]` sections. The controller type is under `[Controller] Type`.
 
@@ -288,6 +290,14 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Startup log** prints the running build's git hash (`[DualSenseFX] reVC build …`), to tell builds apart across machines.
 - **Windows / macOS code changes** committed (log hints, bundled SDL3 path, CoreAudio channel check, the macOS `gamecontrollerdb.txt` fix) (pad held by another app; how to give the pad 4 audio channels: Windows Quadraphonic, macOS Audio MIDI Setup 4 ch 48 kHz). On macOS, SDL3 is loaded from `reVC.app/Contents/Frameworks` first, and the `coreaudio` driver gets the same channel check as PipeWire.
 - **Moving the folder between machines** (whole-folder copies via a shared drive): `build/` holds the last machine's project files, so run that platform's premake step after each copy. premake now skips macOS `._*` metadata files (`removefiles { "src/**/._*" }`).
+
+## Wrap-up: in-game menu and docs (11 Dec 2026)
+
+- **Options → Controls → DualSense** (`DUALSENSE_MENU` = `DUALSENSE_FX` + `CUSTOM_FRONTEND_OPTIONS`): a read-only connection line (not connected / Bluetooth / USB / USB with haptics), then effects on/off, lightbar off/10–100 %, player LEDs, trigger effects off/25–200 %, rumble off/25–200 % (0 % = off, no separate switch), haptics off/25–200 % (plays `HC_PICKUP_ITEM`), engine buzz off/10–100 %, calls on controller, speaker volume 25–200 % (plays the test tone), restore defaults (`DualSenseFX::RestoreDefaults`, all saved settings), back.
+- CFO "dynamic" entries: one draw/press function per item through `DualSenseMenuDraw<I>` / `DualSenseMenuPress<I>` templates. Left/right step, Cross steps up and wraps to off. Off-grid values from the debug menu (engine 35 %) show as they are and snap to the next grid step in the pressed direction. Each change calls `SettingsChanged()` and saves `reVC.ini`. Items grey out when the master switch is off; engine buzz when haptics are off; speaker volume when calls are off.
+- Texts come from the `Text.cpp` fallback table (`FDS_*` keys). Avoided `+` in texts in case the font lacks the glyph; `%` is used for values.
+- **Not yet seen in game:** the page's layout and the `%` glyph.
+- `README.md` got a DualSense section; `docs/DualSenseFX.md` is the user guide (features, per-platform build, settings, ini keys, environment variables, troubleshooting).
 
 ## Phase 4 plan (agreed)
 

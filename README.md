@@ -11,6 +11,30 @@ Audio is done with MSS (using dlls from original GTA) or OpenAL.
 
 We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in touch with us.
 
+## DualSense support
+
+This fork adds full **PS5 DualSense** support on Linux, Windows and macOS (GL3 + GLFW +
+OpenAL builds, controller on USB):
+
+* **Lightbar** that shows health, wanted level, sirens, the menu's neon colours and the
+  Malibu Club's disco lights. The **player LEDs** show your wanted stars.
+* **Adaptive triggers** with a feel for each weapon class, a two-stage throttle and ABS
+  in vehicles.
+* **HD haptics** through the controller's actuators: gunshots, punches, explosions with
+  direction, damage, an engine feel for each vehicle type (yes, the Freeway rumbles like
+  a V-twin), menu and pickup ticks. It falls back to classic rumble when haptics aren't
+  available.
+* **Phone calls and ringing** on the controller's speaker.
+* **Modern pad controls:** R2/L2 layout, console-style lock-on, a camera that follows
+  Tommy, right-stick sniper aiming, stick tuning, PS5 button prompts.
+* An **Options → Controls → DualSense** page in the game menu for the everyday settings,
+  and every detail in the debug menu (Ctrl+M or the PS button).
+
+SDL3 (or SDL2 2.0.16 or newer) is loaded at runtime when it's installed. Without SDL,
+or without a DualSense, the game behaves like stock reVC.
+
+**[Full guide: features, building on each platform, settings, troubleshooting →](docs/DualSenseFX.md)**
+
 ## Installation
 
 - reVC requires game assets to work, so you **must** own [a copy of GTA Vice City](https://store.steampowered.com/app/12110/Grand_Theft_Auto_Vice_City/).
@@ -44,6 +68,7 @@ Some of them can be toggled at runtime, some cannot.
 * Debug camera (Ctrl-B to toggle)
 * Rotatable camera
 * XInput controller support (Windows)
+* PS5 DualSense support: lightbar, adaptive triggers, HD haptics, controller speaker, modern pad controls ([guide](docs/DualSenseFX.md))
 * No loading screens between islands ("map memory usage" in menu)
 * Rendering
   * Widescreen support (properly scaled HUD, Menu and FOV)
@@ -134,6 +159,8 @@ Microsoft recently discontinued its downloads of the DX9 SDK. You can download a
 
 **If you choose OpenAL on Windows** You must read [Running OpenAL build on Windows](https://github.com/mrxenginner/reVC/wiki/Running-OpenAL-build-on-Windows).
 </details>
+
+> :information_source: For the DualSense features, build the GL3 + GLFW + OpenAL configuration (`librw_gl3_glfw-oal`). The [DualSense guide](docs/DualSenseFX.md#building-and-installing) has step-by-step instructions for Linux, Windows and macOS.
 
 > :information_source: premake has an `--with-lto` option if you want the project to be compiled with Link Time Optimization.
 
