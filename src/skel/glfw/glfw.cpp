@@ -62,6 +62,7 @@ long _dwOperatingSystemVersion;
 #include <X11/XKBlib.h>
 #define GLFW_EXPOSE_NATIVE_X11
 #include <GLFW/glfw3native.h>
+#include <dlfcn.h>
 #endif
 
 #ifdef _WIN32
@@ -1966,15 +1967,21 @@ main(int argc, char *argv[])
 	InitMemoryMgr();
 #endif
 
-#if defined(GET_KEYBOARD_INPUT_FROM_X11) && defined(GLFW_PLATFORM_X11)
+#ifdef GET_KEYBOARD_INPUT_FROM_X11
 	// GLFW 3.4+ picks Wayland on a Wayland session, but the keyboard code here reads X11
 	// directly (glfwGetX11Display), which then returns NULL and crashed the game; running
 	// with sudo only "fixed" it because sudo drops WAYLAND_DISPLAY. Ask for X11 (XWayland)
 	// whenever there is an X display. Must happen before librw's glfwInit().
+	// Resolved at runtime: a release built against GLFW 3.3 headers (for older glibc) may
+	// run with a system GLFW 3.4, and 3.3 has no glfwPlatformSupported to link against.
 	{
+		const int platformHint = 0x00050003;   // GLFW_PLATFORM (3.4)
+		const int platformX11 = 0x00060004;    // GLFW_PLATFORM_X11 (3.4)
+		typedef int (*PlatformSupportedFn)(int);
+		PlatformSupportedFn platformSupported = (PlatformSupportedFn)dlsym(RTLD_DEFAULT, "glfwPlatformSupported");
 		const char *xdisplay = getenv("DISPLAY");
-		if (xdisplay && *xdisplay && glfwPlatformSupported(GLFW_PLATFORM_X11))
-			glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+		if (platformSupported && xdisplay && *xdisplay && platformSupported(platformX11))
+			glfwInitHint(platformHint, platformX11);
 	}
 #endif
 
