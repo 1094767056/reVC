@@ -26,7 +26,7 @@ env:
   REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
   SDL3_VERSION: '3.4.2'   # the version tested on Windows; built from source for Linux
   GLFW_WIN_VERSION: '3.4'
-  PREMAKE_MAC_VERSION: '5.0.0-beta8'   # premake 5.0.0 stable can't read premake5.lua
+  PREMAKE_VERSION: '5.0.0-beta8'   # premake 5.0.0 stable can't read premake5.lua
 
 jobs:
   linux:
@@ -42,7 +42,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake patchelf \
+          sudo apt-get install -y build-essential cmake patchelf uuid-dev \
             libglfw3-dev libopenal-dev libmpg123-dev libgl-dev libx11-dev \
             libasound2-dev libudev-dev libdbus-1-dev
 
@@ -57,10 +57,17 @@ jobs:
           cmake --build sdl3-build -j"$(nproc)"
           ls -l sdl3-build/libSDL3.so*
 
+      - name: Build premake ${{ env.PREMAKE_VERSION }}
+        # the repo's premake5Linux (and the official beta8 binary) need glibc 2.38; Ubuntu 22.04 has 2.35
+        run: |
+          git clone --depth 1 --branch "v$PREMAKE_VERSION" https://github.com/premake/premake-core.git premake-src
+          make -C premake-src -f Bootstrap.mak linux -j"$(nproc)"
+          premake-src/bin/release/premake5 --version
+
       - name: Build reVC
         run: |
-          chmod +x premake5Linux printHash.sh
-          ./premake5Linux --with-librw gmake2
+          chmod +x printHash.sh
+          premake-src/bin/release/premake5 --with-librw gmake2
           make -C build -j"$(nproc)" config=release_linux-amd64-librw_gl3_glfw-oal
 
       - name: Package
@@ -148,7 +155,7 @@ jobs:
         run: |
           brew install glfw openal-soft mpg123 sdl3
           mkdir -p premake
-          curl -fL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_MAC_VERSION/premake-$PREMAKE_MAC_VERSION-macosx.tar.gz"
+          curl -fL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_VERSION/premake-$PREMAKE_VERSION-macosx.tar.gz"
           tar -xzf premake.tar.gz -C premake
           chmod +x premake/premake5
           premake/premake5 --version
