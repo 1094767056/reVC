@@ -918,13 +918,13 @@ PoliceFlash(uint32_t t, uint32_t cycleMs, Rgb a, Rgb b)
 	return COL_BLACK;
 }
 
-// Malibu Club dance floor: ~125 BPM. Every beat hits a new vivid colour that decays,
-// with an extra hit on the off-beat of beats 2 and 4; the player LEDs step through a
-// pattern (one step per half beat, a new pattern every 2 bars); the last two beats of
-// every 8th bar are a white strobe.
-static const uint32_t DISCO_BEAT_MS = 480;
-static const uint32_t DISCO_LED_STEP_MS = DISCO_BEAT_MS / 2;   // 240 ms per LED step
-static const uint32_t DISCO_STROBE_MS = DISCO_BEAT_MS / 4;     // 120 ms on / off
+// Malibu Club dance floor: an unhurried 80s groove, 105 BPM. Every beat hits a new vivid
+// colour that decays, with an extra hit on the off-beat of beats 2 and 4; the player LEDs
+// step through a pattern (one step per beat, a new pattern every 2 bars); the last two
+// beats of every 8th bar are a white strobe.
+static const uint32_t DISCO_BEAT_MS = 571;                     // 105 BPM
+static const uint32_t DISCO_LED_STEP_MS = DISCO_BEAT_MS;       // one LED step per beat
+static const uint32_t DISCO_STROBE_MS = DISCO_BEAT_MS / 4;     // ~143 ms on / off
 
 // Player LED patterns, LEDs left to right = bits 0x01 0x02 0x04 0x08 0x10
 static const uint8_t kLedCentreOut[] = { 0x04, 0x0A, 0x11, 0x00 };
@@ -1314,6 +1314,13 @@ MaxRumble(PadState &out, int lo, int hi)
 	if(h > out.rumbleHigh) out.rumbleHigh = h;
 }
 
+// ABS: only on a (nearly) full brake press. The trigger gets a faint buzz in its last
+// part of travel; the pumping is felt as rumble / haptic pulses.
+static const float ABS_FULL_PRESS = 0.92f;
+static const int ABS_TRIGGER_ZONE = 7;     // 0..9: where on the trigger's travel the buzz starts
+static const int ABS_TRIGGER_HZ = 8;
+static const uint32_t ABS_PULSE_MS = 60;   // 60 ms on / 60 ms off
+
 static void
 ComposeVehicle(const Facts &f, uint32_t t, PadState &out)
 {
@@ -1366,8 +1373,9 @@ ComposeVehicle(const Facts &f, uint32_t t, PadState &out)
 					gas = TriggerWeapon(THROTTLE_WALL_START, THROTTLE_WALL_END, ScaleForce(ClampI(gasForce + 1, 3, 8)));
 				else
 					gas = TriggerFeedback(1, ScaleForce(gasForce));
-				if(f.wheelLock && !f.reversing)
-					brk = TriggerVibration(1, ScaleForce(3 + (int)(3.0f * f.brake + 0.5f)), 12); // ABS-style pulse
+				if(f.wheelLock && !f.reversing && f.brake >= ABS_FULL_PRESS)
+					// ABS: only a faint buzz deep in the travel; the pumping itself is in the rumble / haptics below
+					brk = TriggerVibration(ABS_TRIGGER_ZONE, ScaleForce(1), ABS_TRIGGER_HZ);
 				else if(f.reversing || sr < 0.05f)
 					brk = TriggerFeedback(1, ScaleForce(1));                          // reverse: light
 				else
@@ -1402,9 +1410,15 @@ ComposeVehicle(const Facts &f, uint32_t t, PadState &out)
 	if(gSettings.vehicleRumble) {
 		if(t < gLandUntilMs) MaxRumble(out, gLandLow, gLandHigh);
 		if(!air && wheeled) {
-			// locked wheels scrubbing: grows with how hard you brake and how fast you go
-			if(f.wheelLock && sr > 0.05f)
-				MaxRumble(out, (int)((15.0f + 35.0f * f.brake) * (0.4f + 0.6f * sr)), (int)((40.0f + 70.0f * f.brake) * (0.4f + 0.6f * sr)));
+			if(f.wheelLock && sr > 0.05f && f.brake >= ABS_FULL_PRESS && !f.reversing) {
+				// ABS pumping on a full press: short pulses (~8 a second) that grow with speed,
+				// mostly on the big (left) motor / actuator
+				if((t / ABS_PULSE_MS) % 2 == 0)
+					MaxRumble(out, (int)(70.0f * (0.5f + 0.5f * sr)), (int)(25.0f * (0.5f + 0.5f * sr)));
+			} else if(f.wheelLock && sr > 0.05f) {
+				// locked wheels scrubbing: grows with how hard you brake and how fast you go
+				MaxRumble(out, (int)((10.0f + 25.0f * f.brake) * (0.4f + 0.6f * sr)), (int)((28.0f + 50.0f * f.brake) * (0.4f + 0.6f * sr)));
+			}
 			else if(f.skidding && sr > 0.15f && f.brake < 0.1f)
 				MaxRumble(out, 20, (int)(40.0f + 50.0f * sr));                  // sliding / drifting
 			if(f.wheelSpin && f.throttle > 0.3f) MaxRumble(out, 60, 50);      // wheelspin
