@@ -274,7 +274,7 @@ make -j$(sysctl -n hw.ncpu) config=release_macosx-arm64-librw_gl3_glfw-oal
 | Trigger effects | Off, 25–200 % | Adaptive triggers for weapons and vehicles, and their strength |
 | Rumble | Off, 25–200 % | Strength of all rumble: weapons, vehicles, the game's shake |
 | Haptics | Off, 25–200 % | HD haptics over USB and their volume. Plays a sample when you change it. |
-| Engine buzz | Off, 10–100 % | The engine feel in vehicles. Default 20 %. Needs haptics on. |
+| Engine buzz | Off, 10–100 % | The engine feel in vehicles. Default 50 %. Needs haptics on. |
 | Calls on controller | On / Off | Phone calls and ringing on the controller speaker |
 | Speaker volume | 25–200 % | Volume of the controller speaker. Plays a beep when you change it. |
 | Gyro aiming | Off / Scopes / On foot | Where turning the controller aims (see above) |

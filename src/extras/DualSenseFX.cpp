@@ -494,7 +494,7 @@ DefaultSettings()
 	s.hapticsVolume = 100;
 	s.hapticRumble = true;
 	s.engineBuzz = true;
-	s.engineStrength = 20;     // tested: felt but doesn't numb the hands
+	s.engineStrength = 50;     // 20 was too weak in cars on longer play (user feedback); bikes scale with it
 	s.damageBuzz = true;
 	s.menuBuzz = true;
 	s.pickupBuzz = true;

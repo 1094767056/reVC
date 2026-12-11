@@ -668,7 +668,7 @@ DSMenuLevelFor(int item, DSMenuLevel &l)
 	case DSM_TRIGGERS: l = { &s.triggers, &s.triggerStrength, 25, 200, 25, 100, true }; return true;
 	case DSM_RUMBLE: l = { nil, &s.rumbleStrength, 25, 200, 25, 100, true }; return true;
 	case DSM_HAPTICS: l = { &s.haptics, &s.hapticsVolume, 25, 200, 25, 100, true }; return true;
-	case DSM_ENGINE: l = { &s.engineBuzz, &s.engineStrength, 10, 100, 10, 20, true }; return true;
+	case DSM_ENGINE: l = { &s.engineBuzz, &s.engineStrength, 10, 100, 10, 50, true }; return true;
 	case DSM_SPEAKER: l = { nil, &s.speakerVolume, 25, 200, 25, 100, false }; return true;
 	case DSM_GYROSENS: l = { nil, &s.gyroSensitivity, 25, 400, 25, 100, false }; return true;
 	}

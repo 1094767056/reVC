@@ -338,6 +338,10 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
   - Each archive is meant to be unpacked into the game folder and has `README-DualSense.txt` (`docs/RELEASE-README.txt`).
 - **GLFW 3.3 headers vs 3.4 at runtime:** the Linux release is built against GLFW 3.3 (Ubuntu 22.04), but Fedora and Arch ship 3.4, which would bring back the Wayland crash/keyboard problem, because the X11 hint only compiled with 3.4 headers. Now `glfwPlatformSupported` is looked up with `dlsym` and the hint uses the 3.4 constants (0x00050003, 0x00060004). Tested: with 3.3.10 the lookup is absent and skipped; with a GLFW 3.4 build it's found, X11 is supported and the hint is accepted. This also makes source builds against 3.3 headers safe.
 
+### Engine buzz default 50 % (11 Dec 2026)
+
+- After longer play with the release build, 20 % felt too weak in cars, so the default (`DefaultSettings`, and the menu's "turn on again" value) is now 50 %. Existing `reVC.ini` files keep their saved value; "Restore defaults" gives 50 %. The relative feel per vehicle (bikes stronger, the Freeway/Angel lope) is unchanged.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.
