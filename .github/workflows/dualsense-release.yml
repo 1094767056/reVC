@@ -67,6 +67,8 @@ jobs:
       - name: Build reVC
         run: |
           chmod +x printHash.sh
+          # GitSHA1.cpp is made by a prebuild step, which parallel make can outrun on a fresh checkout
+          ./printHash.sh src/extras/GitSHA1.cpp
           premake-src/bin/release/premake5 --with-librw gmake2
           make -C build -j"$(nproc)" config=release_linux-amd64-librw_gl3_glfw-oal
 
@@ -163,6 +165,7 @@ jobs:
       - name: Build reVC
         run: |
           chmod +x printHash.sh
+          ./printHash.sh src/extras/GitSHA1.cpp
           premake/premake5 --with-librw gmake2
           make -C build -j"$(sysctl -n hw.ncpu)" config=release_macosx-arm64-librw_gl3_glfw-oal
 
