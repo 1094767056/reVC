@@ -213,6 +213,13 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
   - **macOS (Phase 8):** upstream has first-class macOS support. `reVC.ini` lives in the user files folder (`GetMacOSUserFilesFolder()`), which our settings use through the same `ini` object.
   - `LIBRW_SDL2` builds (Android, Switch, optional elsewhere) link SDL2 directly. Our module would then `dlopen` a second SDL (SDL3) into the same process. To check before anyone builds DualSenseFX with `LIBRW_SDL2`: possibly reuse the linked SDL2 instead.
 
+## Wrap-up fixes after Windows + macOS (11 Dec 2026)
+
+- **Sniper / scope L2 release:** the camera now continues from where the scope looked (heading and pitch). `CPad::ApplyPadAimMode` leaves the scope camera alone and only remembers its look direction (`CPad::bScopeExitPending` …), and `Process_FollowPedWithMouse` starts from it on its first frame. Writing into the scope camera did not work: if the switch back happened a frame later, `Process_Sniper` ran once more with `ResetStatics` and reset to level. "Log auto-follow" also prints `[ScopeExit]` lines.
+- **Malibu Club player LEDs:** one step per half beat (240 ms) instead of 60 ms, and a new pattern every 2 bars: centre→edges, sweep L→R, edges→centre, sweep R→L, ping-pong, fill/empty, alternate (`gLedPatterns`). The end-of-phrase strobe is 120 ms on/off. The preview runs 16 s.
+- **Windows / macOS log hints** committed (pad held by another app; how to give the pad 4 audio channels: Windows Quadraphonic, macOS Audio MIDI Setup 4 ch 48 kHz). On macOS, SDL3 is loaded from `reVC.app/Contents/Frameworks` first, and the `coreaudio` driver gets the same channel check as PipeWire.
+- **Moving the folder between machines** (whole-folder copies via a shared drive): `build/` holds the last machine's project files, so run that platform's premake step after each copy. premake now skips macOS `._*` metadata files (`removefiles { "src/**/._*" }`).
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

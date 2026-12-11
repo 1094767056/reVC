@@ -468,6 +468,9 @@ project "reVC"
 	files { addSrcFiles("src/vehicles") }
 	files { addSrcFiles("src/weapons") }
 	files { addSrcFiles("src/extras") }
+	-- macOS leaves "._name" metadata files next to every file it touches on shared or
+	-- non-Apple drives; they match *cpp/*.h above but aren't code
+	removefiles { "src/**/._*" }
 	if(not _OPTIONS["no-git-hash"]) then
 		files { "src/extras/GitSHA1.cpp" } -- this won't be in repo in first build
 	else
