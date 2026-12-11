@@ -919,9 +919,34 @@ PoliceFlash(uint32_t t, uint32_t cycleMs, Rgb a, Rgb b)
 }
 
 // Malibu Club dance floor: ~125 BPM. Every beat hits a new vivid colour that decays,
-// with an extra hit on the off-beat of beats 2 and 4; the player LEDs ripple out from
-// the centre twice a beat; the last two beats of every 8th bar are a white strobe.
+// with an extra hit on the off-beat of beats 2 and 4; the player LEDs step through a
+// pattern (one step per half beat, a new pattern every 2 bars); the last two beats of
+// every 8th bar are a white strobe.
 static const uint32_t DISCO_BEAT_MS = 480;
+static const uint32_t DISCO_LED_STEP_MS = DISCO_BEAT_MS / 2;   // 240 ms per LED step
+static const uint32_t DISCO_STROBE_MS = DISCO_BEAT_MS / 4;     // 120 ms on / off
+
+// Player LED patterns, LEDs left to right = bits 0x01 0x02 0x04 0x08 0x10
+static const uint8_t kLedCentreOut[] = { 0x04, 0x0A, 0x11, 0x00 };
+static const uint8_t kLedSweepLR[]   = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x00 };
+static const uint8_t kLedEdgesIn[]   = { 0x11, 0x0A, 0x04, 0x00 };
+static const uint8_t kLedSweepRL[]   = { 0x10, 0x08, 0x04, 0x02, 0x01, 0x00 };
+static const uint8_t kLedPingPong[]  = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 };
+static const uint8_t kLedFill[]      = { 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x1E, 0x1C, 0x18, 0x10, 0x00 };
+static const uint8_t kLedAlternate[] = { 0x15, 0x0A };
+
+struct LedPattern
+{
+	const uint8_t *steps;
+	int count;
+};
+#define LED_PATTERN(a) { a, (int)(sizeof(a) / sizeof(a[0])) }
+static const LedPattern gLedPatterns[] = {
+	LED_PATTERN(kLedCentreOut), LED_PATTERN(kLedSweepLR), LED_PATTERN(kLedEdgesIn),
+	LED_PATTERN(kLedSweepRL), LED_PATTERN(kLedPingPong), LED_PATTERN(kLedFill),
+	LED_PATTERN(kLedAlternate),
+};
+#undef LED_PATTERN
 
 static int
 DiscoColourIndex(uint32_t beat, int n)
@@ -954,7 +979,7 @@ DiscoLights(uint32_t t, uint8_t *leds)
 	uint32_t bar = beat / 4;
 
 	if((bar % 8) == 7 && (beat % 4) >= 2) {
-		bool on = ((inBeat / (DISCO_BEAT_MS / 8)) % 2) == 0;
+		bool on = ((inBeat / DISCO_STROBE_MS) % 2) == 0;
 		*leds = on ? 0x1F : 0x00;
 		return on ? COL_WHITE : COL_BLACK;
 	}
@@ -970,8 +995,11 @@ DiscoLights(uint32_t t, uint8_t *leds)
 	if((beat % 2) == 1 && ph >= 0.5f)
 		env = fmaxf(env, 0.18f + 0.55f * expf(-(ph - 0.5f) * 7.0f));
 
-	static const uint8_t ripple[4] = { 0x04, 0x0A, 0x11, 0x00 };
-	*leds = ripple[(inBeat * 8 / DISCO_BEAT_MS) % 4];
+	// a new LED pattern every 2 bars, each starting from its first step
+	const int nPatterns = (int)(sizeof(gLedPatterns) / sizeof(gLedPatterns[0]));
+	const LedPattern &lp = gLedPatterns[(bar / 2) % nPatterns];
+	uint32_t sincePattern = (beat - (bar / 2) * 8) * DISCO_BEAT_MS + inBeat;
+	*leds = lp.steps[(sincePattern / DISCO_LED_STEP_MS) % lp.count];
 	return Scale(pal[idx], env);
 }
 
@@ -1492,7 +1520,7 @@ Compose(const Facts &fIn, uint32_t t, PadState &out)
 	// previews override the relevant facts for a few seconds
 	if(gPreview != PREVIEW_NONE) {
 		uint32_t el = t - gPreviewStartMs;
-		if(el > (gPreview == PREVIEW_CLUB ? 10000u : 4500u)) gPreview = PREVIEW_NONE;
+		if(el > (gPreview == PREVIEW_CLUB ? 16000u : 4500u)) gPreview = PREVIEW_NONE;
 		else {
 			f.inGame = true;
 			f.paused = false;
