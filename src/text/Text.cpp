@@ -144,6 +144,24 @@ CText::Get(const char *key)
 			{ "FEC_360", "XBOX 360" },
 			{ "FEC_ONE", "XBOX ONE" },
 			{ "FEC_NSW", "NINTENDO SWITCH" },
+#ifdef DUALSENSE_MENU
+			// Options > Controls > DualSense
+			{ "FDS_TTL", "DUALSENSE" },
+			{ "FDS_STA", "CONTROLLER" },
+			{ "FDS_EFX", "DUALSENSE EFFECTS" },
+			{ "FDS_LBR", "LIGHTBAR" },
+			{ "FDS_LED", "PLAYER LEDS" },
+			{ "FDS_TRG", "TRIGGER EFFECTS" },
+			{ "FDS_RMB", "RUMBLE" },
+			{ "FDS_HAP", "HAPTICS" },
+			{ "FDS_ENG", "ENGINE BUZZ" },
+			{ "FDS_PHN", "CALLS ON CONTROLLER" },
+			{ "FDS_SPK", "SPEAKER VOLUME" },
+			{ "FDS_NON", "NOT CONNECTED" },
+			{ "FDS_BT", "BLUETOOTH" },
+			{ "FDS_USB", "USB" },
+			{ "FDS_UHA", "USB WITH HAPTICS" },
+#endif
 		};
 		static wchar buf[ARRAY_SIZE(extra)][32];
 		for (int i = 0; i < (int)ARRAY_SIZE(extra); i++)

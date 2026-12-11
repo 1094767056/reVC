@@ -30,6 +30,7 @@
 #include "IniFile.h"
 #include "CarCtrl.h"
 #include "Population.h"
+#include "DualSenseGame.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -635,6 +636,9 @@ CMenuScreenCustom aScreens[] = {
 		// no full gamepad menu on this platform: just the controller type (prompt icons / names)
 		MENUACTION_CFO_SELECT, "FEC_TYP", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsControllerType, "Controller", "Type", controllerTypes, ARRAY_SIZE(controllerTypes), false, ControllerTypeAfterChange) }, 0, 0, MENUALIGN_CENTER,
 #endif
+#ifdef DUALSENSE_MENU
+		MENUACTION_CHANGEMENU,	"FDS_TTL", {nil, SAVESLOT_NONE, MENUPAGE_DUALSENSE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
+#endif
 #ifdef DETECT_JOYSTICK_MENU
 		MENUACTION_CHANGEMENU,	"FEC_JOD", {nil, SAVESLOT_NONE, MENUPAGE_DETECT_JOYSTICK}, 0, 0, MENUALIGN_CENTER,
 #endif
@@ -804,6 +808,24 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_LABEL,	"FEC_JPR", { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 0, 0, 0,
 		MENUACTION_CFO_DYNAMIC,	"FEC_JDE", { new CCFODynamic(nil, nil, nil, DetectJoystickDraw, nil) }, 80, 200, MENUALIGN_LEFT,
 		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 225, MENUALIGN_CENTER,
+	},
+#endif
+
+#ifdef DUALSENSE_MENU
+	// MENUPAGE_DUALSENSE_SETTINGS: the everyday DualSense options (the debug menu has every knob)
+	{ "FDS_TTL", MENUPAGE_CONTROLLER_PC, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		MENUACTION_CFO_DYNAMIC,	"FDS_STA", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_STATUS>, nil) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_EFX", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_EFFECTS>, DualSenseMenuPress<DSM_EFFECTS>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_LBR", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_LIGHTBAR>, DualSenseMenuPress<DSM_LIGHTBAR>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_LED", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_LEDS>, DualSenseMenuPress<DSM_LEDS>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_TRG", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_TRIGGERS>, DualSenseMenuPress<DSM_TRIGGERS>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_RMB", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_RUMBLE>, DualSenseMenuPress<DSM_RUMBLE>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_HAP", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_HAPTICS>, DualSenseMenuPress<DSM_HAPTICS>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_ENG", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_ENGINE>, DualSenseMenuPress<DSM_ENGINE>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_PHN", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_PHONE>, DualSenseMenuPress<DSM_PHONE>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_SPK", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_SPEAKER>, DualSenseMenuPress<DSM_SPEAKER>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FET_DEF", { new CCFODynamic(nil, nil, nil, nil, DualSenseMenuRestoreDefaults) }, 320, 0, MENUALIGN_CENTER,
+		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 #endif
 

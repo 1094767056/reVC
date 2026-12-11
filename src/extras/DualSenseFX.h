@@ -298,6 +298,8 @@ enum Preview
 };
 void StartPreview(Preview p);   // plays a one-shot animation for a few seconds
 bool IsActive();                // SDL loaded and a PS5 pad open with working effects
+bool IsBluetooth();             // the open pad is on Bluetooth (no audio haptics / speaker)
+void RestoreDefaults();         // every saved setting back to its default (then SettingsChanged)
 const char *WeaponClassName(int wc);
 
 // Where on the trigger travel (0..1) the game should treat L2 (side 0) / R2

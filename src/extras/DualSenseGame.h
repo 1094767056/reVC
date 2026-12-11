@@ -20,6 +20,29 @@ void DualSenseGame_PlayerMeleeHit(float damage, bool withWeapon); // CPed::Fight
 void DualSenseGame_FrontEndSound(int sound);                      // cDMAudio::PlayFrontEndSound
 void DualSenseGame_Explosion(int type, float x, float y, float z); // CExplosion::AddExplosion
 
+#ifdef DUALSENSE_MENU
+// Options > Controls > DualSense (MenuScreensCustom.cpp). One CFO "dynamic" entry per item.
+enum
+{
+	DSM_STATUS,    // read-only: how the pad is connected
+	DSM_EFFECTS,   // master switch
+	DSM_LIGHTBAR,  // off / brightness
+	DSM_LEDS,      // player LEDs
+	DSM_TRIGGERS,  // off / adaptive trigger strength
+	DSM_RUMBLE,    // off / rumble strength
+	DSM_HAPTICS,   // off / HD haptics volume
+	DSM_ENGINE,    // off / engine buzz strength
+	DSM_PHONE,     // phone calls + ringing on the pad speaker
+	DSM_SPEAKER,   // pad speaker volume
+	DSM_COUNT
+};
+wchar *DualSenseMenu_Draw(int item, bool *disabled, bool hovering);
+void DualSenseMenu_Press(int item, int8 action);
+void DualSenseMenuRestoreDefaults(int8 action);
+template<int I> wchar *DualSenseMenuDraw(bool *disabled, bool hovering) { return DualSenseMenu_Draw(I, disabled, hovering); }
+template<int I> void DualSenseMenuPress(int8 action) { DualSenseMenu_Press(I, action); }
+#endif
+
 #else
 
 inline void DualSenseGame_Update(bool) {}

@@ -27,6 +27,8 @@
 #include "Explosion.h"
 #include "CutsceneMgr.h"
 #include "GitSHA1.h"
+#include "Text.h"
+#include "Font.h"
 #ifdef DEBUGMENU
 #include "debugmenu.h"
 #endif
@@ -579,6 +581,150 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "SpeakerVolume", (int32)s.speakerVolume);
 #endif
 }
+
+#ifdef DUALSENSE_MENU
+// ---------------------------------------------------------------------
+// Options > Controls > DualSense. Left/right step a value, Cross/Enter steps it up and
+// wraps round. Strengths show the setting's real value, so numbers tuned in the debug
+// menu (e.g. engine 35 %) display as they are and snap to the menu's steps on change.
+
+struct DSMenuLevel
+{
+	bool *on;     // nil: no separate switch, 0 % means off (rumble)
+	int *value;
+	int min, max, step, def;
+	bool canBeOff;
+};
+
+static bool
+DSMenuLevelFor(int item, DSMenuLevel &l)
+{
+	DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	switch(item) {
+	case DSM_LIGHTBAR: l = { &s.lightbar, &s.intensity, 10, 100, 10, 100, true }; return true;
+	case DSM_TRIGGERS: l = { &s.triggers, &s.triggerStrength, 25, 200, 25, 100, true }; return true;
+	case DSM_RUMBLE: l = { nil, &s.rumbleStrength, 25, 200, 25, 100, true }; return true;
+	case DSM_HAPTICS: l = { &s.haptics, &s.hapticsVolume, 25, 200, 25, 100, true }; return true;
+	case DSM_ENGINE: l = { &s.engineBuzz, &s.engineStrength, 10, 100, 10, 20, true }; return true;
+	case DSM_SPEAKER: l = { nil, &s.speakerVolume, 25, 200, 25, 100, false }; return true;
+	}
+	return false;
+}
+
+static bool *
+DSMenuSwitchFor(int item)
+{
+	DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	switch(item) {
+	case DSM_EFFECTS: return &s.enabled;
+	case DSM_LEDS: return &s.playerLeds;
+	case DSM_PHONE: return &s.speakerPhone;
+	}
+	return nil;
+}
+
+static bool
+DSMenuIsOn(const DSMenuLevel &l)
+{
+	return l.on ? *l.on : *l.value > 0;
+}
+
+// dir: -1 left, +1 right, 0 Cross/Enter (up, wrapping round)
+static void
+DSMenuStep(const DSMenuLevel &l, int dir)
+{
+	bool wrap = dir == 0;
+	if(wrap) dir = 1;
+	if(!DSMenuIsOn(l)) {
+		if(dir < 0) return;
+		int v = *l.value < l.min ? l.def : *l.value;
+		if(l.on) *l.on = true;
+		*l.value = Clamp(v, l.min, l.max);
+		return;
+	}
+	// out of range: clamping is the step; off the step grid: go to the next grid line
+	// that way; on the grid: one step
+	int v = Clamp(*l.value, l.min, l.max);
+	int off = (v - l.min) % l.step;
+	if(off != 0)
+		v = dir > 0 ? v - off + l.step : v - off;
+	else if(v == *l.value)
+		v += dir * l.step;
+	if(v > l.max) {
+		if(!wrap) v = l.max;
+		else if(l.canBeOff) { if(l.on) *l.on = false; else *l.value = 0; return; }
+		else v = l.min;
+	}
+	if(v < l.min) {
+		if(!l.canBeOff) v = l.min;
+		else { if(l.on) *l.on = false; else *l.value = 0; return; }
+	}
+	*l.value = v;
+}
+
+wchar *
+DualSenseMenu_Draw(int item, bool *disabled, bool hovering)
+{
+	static wchar text[DSM_COUNT][32];
+	DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	if(item < 0 || item >= DSM_COUNT) return nil;
+
+	if(item == DSM_STATUS) {
+		*disabled = true;
+		if(!DualSenseFX::IsActive()) return TheText.Get("FDS_NON");
+		if(DualSenseFX::IsBluetooth()) return TheText.Get("FDS_BT");
+		return TheText.Get(DualSenseFX::HapticsActive() ? "FDS_UHA" : "FDS_USB");
+	}
+	if(item != DSM_EFFECTS && !s.enabled) *disabled = true;
+	if(item == DSM_ENGINE && !s.haptics) *disabled = true;
+	if(item == DSM_SPEAKER && !s.speakerPhone) *disabled = true;
+
+	if(bool *sw = DSMenuSwitchFor(item))
+		return TheText.Get(*sw ? "FEM_ON" : "FEM_OFF");
+	DSMenuLevel l;
+	if(!DSMenuLevelFor(item, l)) return nil;
+	if(!DSMenuIsOn(l)) return TheText.Get("FEM_OFF");
+	char buf[16];
+	sprintf(buf, "%d%%", *l.value);
+	AsciiToUnicode(buf, text[item]);
+	return text[item];
+}
+
+void
+DualSenseMenu_Press(int item, int8 action)
+{
+	int dir;
+	if(action == FEOPTION_ACTION_LEFT) dir = -1;
+	else if(action == FEOPTION_ACTION_RIGHT) dir = 1;
+	else if(action == FEOPTION_ACTION_SELECT) dir = 0;
+	else return;
+
+	DualSenseFX::Settings &s = DualSenseFX::GetSettings();
+	if(bool *sw = DSMenuSwitchFor(item))
+		*sw = dir == 0 ? !*sw : dir > 0;
+	else {
+		DSMenuLevel l;
+		if(!DSMenuLevelFor(item, l)) return;
+		DSMenuStep(l, dir);
+	}
+	DualSenseFX::SettingsChanged();
+	SaveSettingsNow();
+
+	// a taste of the new setting
+	if(item == DSM_HAPTICS && s.haptics)
+		DualSenseFX::PlayHaptic(DualSenseFX::HC_PICKUP_ITEM, 1.0f, 0.0f);
+	else if((item == DSM_SPEAKER || item == DSM_PHONE) && s.speakerPhone)
+		DualSenseFX::SpeakerTestTone();
+}
+
+void
+DualSenseMenuRestoreDefaults(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT) return;
+	DualSenseFX::RestoreDefaults();
+	SaveSettingsNow();
+}
+#endif
 
 #ifdef DEBUGMENU
 static void DSChanged(void) { DualSenseFX::SettingsChanged(); SaveSettingsNow(); }

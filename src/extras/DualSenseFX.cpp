@@ -1876,6 +1876,19 @@ IsActive()
 	return gSdlReady && gPad && gPadEffectsOk;
 }
 
+bool
+IsBluetooth()
+{
+	return IsActive() && gPadBluetooth;
+}
+
+void
+RestoreDefaults()
+{
+	gSettings = DefaultSettings();
+	SettingsChanged();
+}
+
 float
 GetTriggerPressPoint(int side)
 {

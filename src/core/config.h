@@ -385,6 +385,9 @@ enum Config {
 #define MUCH_SHORTER_OUTRO_SCREEN
 // #define XBOX_MESSAGE_SCREEN			// Blue background, no "saved successfully press OK" screen etc.
 #define CUSTOM_FRONTEND_OPTIONS
+#if defined(DUALSENSE_FX) && defined(CUSTOM_FRONTEND_OPTIONS)
+#define DUALSENSE_MENU // Options > Controls > DualSense: the main DualSense settings in the game's own menu
+#endif
 #if defined(GAMEPAD_MENU) || (defined(PAD_TUNING) && defined(CUSTOM_FRONTEND_OPTIONS))
 #define CONTROLLER_TYPE_SETTING // "Controller type" (button icons and names) also without the full gamepad menu
 #endif
