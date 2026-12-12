@@ -93,6 +93,7 @@ typedef bool (*PFN3_SetGamepadSensorEnabled)(void *, int, bool);
 typedef bool (*PFN3_GetGamepadSensorData)(void *, int, float *, int);
 typedef bool (*PFN3_GetGamepadButton)(void *, int);
 typedef bool (*PFN3_GetGamepadTouchpadFinger)(void *, int, int, bool *, float *, float *, float *);
+typedef int16_t (*PFN3_GetGamepadAxis)(void *, int);
 
 // SDL2 signatures (SDL_bool is an int-sized enum)
 typedef int (*PFN2_InitSubSystem)(uint32_t);
@@ -113,6 +114,7 @@ typedef int (*PFN2_GameControllerSetSensorEnabled)(void *, int, int);
 typedef int (*PFN2_GameControllerGetSensorData)(void *, int, float *, int);
 typedef uint8_t (*PFN2_GameControllerGetButton)(void *, int);
 typedef int (*PFN2_GameControllerGetTouchpadFinger)(void *, int, int, uint8_t *, float *, float *, float *);
+typedef int16_t (*PFN2_GameControllerGetAxis)(void *, int);
 
 static const uint32_t INIT_GAMEPAD = 0x00002000u;   // SDL_INIT_GAMEPAD / SDL_INIT_GAMECONTROLLER
 static const int SDL3_GAMEPAD_TYPE_PS5 = 6;
@@ -146,6 +148,7 @@ static PFN3_SetGamepadSensorEnabled SetGamepadSensorEnabled3;
 static PFN3_GetGamepadSensorData GetGamepadSensorData3;
 static PFN3_GetGamepadButton GetGamepadButton3;
 static PFN3_GetGamepadTouchpadFinger GetGamepadTouchpadFinger3;
+static PFN3_GetGamepadAxis GetGamepadAxis3;
 
 static PFN2_InitSubSystem Init2;
 static PFN2_SetHint SetHint2;
@@ -165,6 +168,7 @@ static PFN2_GameControllerSetSensorEnabled SetSensorEnabled2;
 static PFN2_GameControllerGetSensorData GetSensorData2;
 static PFN2_GameControllerGetButton GetButton2;
 static PFN2_GameControllerGetTouchpadFinger GetTouchpadFinger2;
+static PFN2_GameControllerGetAxis GetAxis2;
 
 static void *
 OpenLib(const char *name)
@@ -222,6 +226,7 @@ BindSDL3()
 	LOADSYM(GetGamepadSensorData3, "SDL_GetGamepadSensorData");
 	LOADSYM(GetGamepadButton3, "SDL_GetGamepadButton");                   // optional: touchpad
 	LOADSYM(GetGamepadTouchpadFinger3, "SDL_GetGamepadTouchpadFinger");
+	LOADSYM(GetGamepadAxis3, "SDL_GetGamepadAxis");                       // optional: input over Bluetooth
 	if(!GetError || !QuitSubSystem || !Free || !Init3 || !SetHint3 || !GetVersion3 || !GetGamepads3 ||
 	   !GetGamepadTypeForID3 || !OpenGamepad3 || !CloseGamepad3 || !GamepadConnected3 ||
 	   !SendGamepadEffect3 || !UpdateGamepads3 || !GetGamepadName3)
@@ -256,6 +261,7 @@ BindSDL2()
 	LOADSYM(GetSensorData2, "SDL_GameControllerGetSensorData");
 	LOADSYM(GetButton2, "SDL_GameControllerGetButton");
 	LOADSYM(GetTouchpadFinger2, "SDL_GameControllerGetTouchpadFinger");
+	LOADSYM(GetAxis2, "SDL_GameControllerGetAxis");
 	if(!GetError || !QuitSubSystem || !Init2 || !SetHint2 || !GetVersion2 || !NumJoysticks2 ||
 	   !IsGameController2 || !TypeForIndex2 || !Open2 || !Close2 || !GetAttached2 || !Update2 || !Name2)
 		return false;
@@ -506,6 +512,7 @@ DefaultSettings()
 	s.gyroInvertX = false;
 	s.gyroInvertY = false;
 	s.touchpadMap = true;
+	s.padInput = PADINPUT_AUTO;
 	s.ledProbe = -1;
 	s.testWeapon = 0;
 	s.hidRelease = HID_RELEASE_ZERO_BOTH;
@@ -1949,6 +1956,7 @@ SettingsChanged()
 	gSettings.speakerVolume = ClampI(gSettings.speakerVolume, 0, 200);
 	gSettings.gyroAim = ClampI(gSettings.gyroAim, 0, GYRO_COUNT - 1);
 	gSettings.gyroSensitivity = ClampI(gSettings.gyroSensitivity, 10, 400);
+	gSettings.padInput = ClampI(gSettings.padInput, 0, PADINPUT_COUNT - 1);
 	gSettings.speakerHidVolume = ClampI(gSettings.speakerHidVolume, 0, 255);
 	gSettings.speakerPath = ClampI(gSettings.speakerPath, 0, SPEAKER_PATH_COUNT - 1);
 	gSpeakerCfgPending = true;
@@ -2178,6 +2186,71 @@ GetTouchFrame(TouchFrame &t)
 		t.zoom = 1.0f;
 	}
 	return gTouchOk;
+}
+
+// ---------------------------------------------------------------------
+// Buttons and sticks from SDL (Bluetooth)
+// ---------------------------------------------------------------------
+static bool gSdlInput = false;
+
+bool
+UsingSdlInput()
+{
+	return gSdlInput;
+}
+
+bool
+GetGamepadState(bool glfwSeesGamepad, unsigned char buttons[15], float axes[6])
+{
+	bool want = false;
+	if(gSdlReady && gPad) {
+		switch(gSettings.padInput) {
+		case PADINPUT_SDL: want = true; break;
+		case PADINPUT_GLFW: want = false; break;
+		default: want = gPadBluetooth || !glfwSeesGamepad; break;
+		}
+	}
+	bool have3 = sdl::major == 3 && sdl::GetGamepadButton3 && sdl::GetGamepadAxis3;
+	bool have2 = sdl::major == 2 && sdl::GetButton2 && sdl::GetAxis2;
+	if(want && !have3 && !have2) want = false;
+	if(want != gSdlInput)
+		DSLOG("controller input: %s", want ? (gPadBluetooth ? "SDL (Bluetooth)" : "SDL") : "GLFW");
+	gSdlInput = want;
+	if(!want) return false;
+
+	// fresh state for this frame (cheap; PollInput updates again later)
+	if(sdl::major == 3) sdl::UpdateGamepads3();
+	else sdl::Update2();
+
+	// GLFWgamepadstate button order -> SDL button (same numbering in SDL2 and SDL3)
+	static const int sdlButton[15] = {
+		0,  // A / cross      <- SOUTH
+		1,  // B / circle     <- EAST
+		2,  // X / square     <- WEST
+		3,  // Y / triangle   <- NORTH
+		9,  // left bumper    <- LEFT_SHOULDER
+		10, // right bumper   <- RIGHT_SHOULDER
+		4,  // back / create  <- BACK
+		6,  // start / options<- START
+		5,  // guide / PS     <- GUIDE
+		7,  // left thumb     <- LEFT_STICK
+		8,  // right thumb    <- RIGHT_STICK
+		11, // dpad up
+		14, // dpad right
+		12, // dpad down
+		13, // dpad left
+	};
+	for(int i = 0; i < 15; i++)
+		buttons[i] = (have3 ? sdl::GetGamepadButton3(gPad, sdlButton[i]) : sdl::GetButton2(gPad, sdlButton[i]) != 0) ? 1 : 0;
+	// axes: same order in both (left x/y, right x/y, left/right trigger)
+	for(int i = 0; i < 6; i++) {
+		int v = have3 ? sdl::GetGamepadAxis3(gPad, i) : sdl::GetAxis2(gPad, i);
+		float f = v / 32767.0f;
+		if(f < -1.0f) f = -1.0f;
+		if(f > 1.0f) f = 1.0f;
+		axes[i] = i >= 4 ? f * 2.0f - 1.0f : f;   // triggers: 0..1 -> -1 released .. 1 pressed
+	}
+	return true;
 }
 
 bool

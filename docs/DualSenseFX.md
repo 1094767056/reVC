@@ -4,10 +4,10 @@ This build of reVC makes full use of the PS5 DualSense controller: the lightbar,
 player LEDs, adaptive triggers, rumble, HD haptics, the built-in speaker, gyro aiming
 and the touchpad, plus modern pad controls and a few camera and menu improvements.
 
-It runs on **Linux**, **Windows 10/11** and **macOS** (tested on Apple Silicon), with the
-DualSense plugged in by **USB**. Bluetooth should give the lightbar, LEDs, triggers and
-rumble, but it hasn't been tested yet. HD haptics and the speaker need USB, because
-they come through the controller's USB audio device.
+It runs on **Linux**, **Windows 10/11** and **macOS** (tested on Apple Silicon). With the
+DualSense on **USB** you get everything. On **Bluetooth** you get the lightbar, player
+LEDs, adaptive triggers, rumble, gyro and touchpad. HD haptics and the speaker need USB,
+because they come through the controller's USB audio device.
 
 Nothing here touches your save games. Without a DualSense, or without SDL, the game
 runs exactly like stock reVC.
@@ -314,7 +314,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
   `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,
   `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
-  `GyroInvertY`, `TouchpadMap`
+  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW)
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
   `L3Sprint`, `SprintToggle`, `AutoAim`, `AutoAimSkipCops`, `SirenDoubleClick`,
   `CamAutoFollow`, `CamFollowDelay`, `CamFollowSpeed`, `AnalogPedals`,
@@ -349,6 +349,7 @@ shows the build's git hash.
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
+| Bluetooth: lightbar works but buttons don't | Effects switch the controller to its full Bluetooth mode, which only SDL can read, so reVC then takes buttons and sticks from SDL. The log should say `controller input: SDL (Bluetooth)`. If it doesn't, set debug menu → DualSense → "Buttons & sticks from" to SDL. |
 | Gyro or touchpad does nothing | The log should say `gyro: on`. Both need SDL3 (or SDL2 2.0.14+) and the controller seen as a PS5 pad, the same as the effects. |
 | The view creeps slowly with gyro on | Put the controller down for a second so it recalibrates. "Print status" in the debug menu shows the measured drift. |
 | Gyro turns the wrong way | Debug menu → DualSense → Gyro invert left/right or up/down |

@@ -2571,13 +2571,30 @@ void CapturePad(RwInt32 padID)
 	else
 		assert("invalid padID");
 	
-	if ( glfwPad == -1 )
+	GLFWgamepadstate gamepadState;
+#ifdef DUALSENSE_FX
+	// DualSense over Bluetooth: SDL has switched it to the full report mode for the effects,
+	// which GLFW can't read on macOS/Windows; take buttons and sticks from SDL instead.
+	bool fromSdl = padID == 0 && !CPad::m_bMapPadOneToPadTwo &&
+		DualSenseFX::GetGamepadState(glfwPad != -1 && glfwJoystickIsGamepad(glfwPad), gamepadState.buttons, gamepadState.axes);
+#else
+	const bool fromSdl = false;
+#endif
+
+	if ( glfwPad == -1 && !fromSdl )
 		return;
 	
-	int numButtons, numAxes;
-	const uint8 *buttons = glfwGetJoystickButtons(glfwPad, &numButtons);
-	const float *axes = glfwGetJoystickAxes(glfwPad, &numAxes);
-	GLFWgamepadstate gamepadState;
+	int numButtons = 0, numAxes = 0;
+	static const uint8 noButtons[32] = { 0 };
+	const uint8 *buttons = noButtons;
+	const float *axes = nil;
+	if ( fromSdl ) {
+		buttons = gamepadState.buttons;
+		numButtons = ARRAY_SIZE(gamepadState.buttons);
+	} else {
+		buttons = glfwGetJoystickButtons(glfwPad, &numButtons);
+		axes = glfwGetJoystickAxes(glfwPad, &numAxes);
+	}
 
 	if (ControlsManager.m_bFirstCapture == false) {
 		memcpy(&ControlsManager.m_OldState, &ControlsManager.m_NewState, sizeof(ControlsManager.m_NewState));
@@ -2586,10 +2603,12 @@ void CapturePad(RwInt32 padID)
 		ControlsManager.m_NewState.mappedButtons[15] = ControlsManager.m_NewState.mappedButtons[16] = 0;
 	}
 
-	memcpy(ControlsManager.m_NewState.buttons, buttons, sizeof(ControlsManager.m_NewState.buttons));
+	memset(ControlsManager.m_NewState.buttons, 0, sizeof(ControlsManager.m_NewState.buttons));
+	if ( buttons )
+		memcpy(ControlsManager.m_NewState.buttons, buttons, Min((int)sizeof(ControlsManager.m_NewState.buttons), numButtons));
 	ControlsManager.m_NewState.numButtons = numButtons;
 	ControlsManager.m_NewState.id = glfwPad;
-	ControlsManager.m_NewState.isGamepad = glfwGetGamepadState(glfwPad, &gamepadState);
+	ControlsManager.m_NewState.isGamepad = fromSdl || glfwGetGamepadState(glfwPad, &gamepadState);
 	if (ControlsManager.m_NewState.isGamepad) {
 		memcpy(&ControlsManager.m_NewState.mappedButtons, gamepadState.buttons, sizeof(gamepadState.buttons));
 		float lt = gamepadState.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER], rt = gamepadState.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER];
@@ -2632,7 +2651,7 @@ void CapturePad(RwInt32 padID)
 	
 	// Gamepad axes are guaranteed to return 0.0f if that particular gamepad doesn't have that axis.
 	// And that's really good for sticks, because gamepads return 0.0 for them when sticks are in released state.
-	if ( glfwPad != -1 ) {
+	if ( glfwPad != -1 || fromSdl ) {
 		leftStickPos.x = ControlsManager.m_NewState.isGamepad ? gamepadState.axes[GLFW_GAMEPAD_AXIS_LEFT_X] : numAxes >= 1 ? axes[0] : 0.0f;
 		leftStickPos.y = ControlsManager.m_NewState.isGamepad ? gamepadState.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] : numAxes >= 2 ? axes[1] : 0.0f;
 

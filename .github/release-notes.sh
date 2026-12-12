@@ -30,7 +30,7 @@ if ! printf '%s\n' "$ASSETS" | grep -qF -- "-macos-arm64"; then
 fi
 cat <<EOF
 
-Connect the DualSense with a USB data cable. Bluetooth isn't supported yet.
+Everything works with the DualSense on a USB cable. Over Bluetooth you get the lightbar, LEDs, adaptive triggers, rumble, gyro and touchpad; HD haptics and the speaker need USB.
 
 Built on [reVC](https://github.com/mrxenginner/reVC) by the re3 team, from mrxenginner's fork.
 EOF

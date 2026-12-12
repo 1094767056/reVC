@@ -213,6 +213,7 @@ struct Settings
 	bool gyroInvertX;
 	bool gyroInvertY;
 	bool touchpadMap;    // touchpad click opens/closes the map; swipe pans it, pinch zooms
+	int padInput;        // PADINPUT_*: where the game reads buttons/sticks from
 	// debug only, not saved:
 	int ledProbe;        // -1 off, 0..4 lights just that LED bit
 	int testWeapon;      // 0 off, else force a WeaponClass on R2/L2 for testing
@@ -228,6 +229,17 @@ enum GyroAim
 	GYRO_SCOPES,     // first-person aiming: sniper, rocket launcher, M4/Ruger, camera
 	GYRO_ON_FOOT,    // also the normal on-foot camera
 	GYRO_COUNT
+};
+
+// Buttons and sticks normally come from GLFW. Over Bluetooth, SDL switches the pad to its
+// full report mode for the effects, which GLFW (macOS, Windows) can't parse: read them
+// from SDL instead.
+enum PadInput
+{
+	PADINPUT_AUTO = 0,   // SDL on Bluetooth, or when GLFW doesn't see the pad as a gamepad
+	PADINPUT_SDL,        // always SDL
+	PADINPUT_GLFW,       // always GLFW (the old behaviour)
+	PADINPUT_COUNT
 };
 
 // The pad's audio output path (DS5 "audio control" bits 4-5). Not confirmed on hardware.
@@ -361,6 +373,11 @@ struct TouchFrame
 	bool clicked;           // the touchpad was pressed down this frame
 };
 bool GetTouchFrame(TouchFrame &t); // false when there is no touchpad data
+// The open DualSense as a GLFW-style gamepad state (button order and axis ranges of
+// GLFWgamepadstate: 15 buttons, sticks -1..1, triggers -1 released..1 pressed), when the
+// game should read it from SDL (see PadInput). glfwSeesGamepad: GLFW has a mapped gamepad.
+bool GetGamepadState(bool glfwSeesGamepad, unsigned char buttons[15], float axes[6]);
+bool UsingSdlInput();            // the last GetGamepadState answered true
 
 // ---------------------------------------------------------------------
 // Low level: DS5 trigger effect encoding (11 bytes per trigger).

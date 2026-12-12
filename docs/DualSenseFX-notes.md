@@ -344,6 +344,15 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 
 - After longer play with the release build, 20 % felt too weak in cars, so the default (`DefaultSettings`, and the menu's "turn on again" value) is now 50 %. Existing `reVC.ini` files keep their saved value; "Restore defaults" gives 50 %. The relative feel per vehicle (bikes stronger, the Freeway/Angel lope) is unchanged.
 
+## Bluetooth input (13 Dec 2026)
+
+- **Report:** on the Mac over Bluetooth the lightbar went coral (effects reached the pad), but no button did anything.
+- **Cause:** a Bluetooth DualSense starts in the simple HID report (0x01). To send effects, SDL's HIDAPI driver switches it to the full report (0x31), which the OS HID gamepad parsers that GLFW uses on macOS/Windows can't read. USB is unaffected. Linux has its own kernel driver, which already uses the full report.
+- **Fix:** `DualSenseFX::GetGamepadState()` gives the open SDL pad as a `GLFWgamepadstate` (15 buttons in GLFW order, sticks −1..1, triggers −1..1), and `CapturePad` uses it for pad 1 when it answers, even with no GLFW joystick at all. Setting `PadInput`: auto (SDL when the pad is on Bluetooth, or when GLFW doesn't see a mapped gamepad), SDL, GLFW. Debug menu "Buttons & sticks from". New optional symbols: `SDL_GetGamepadAxis` / `SDL_GameControllerGetAxis`. SDL2 has no connection-state call, so there auto only switches when GLFW sees no gamepad.
+- Raw button copy in `CapturePad` now copies at most `numButtons` bytes (it used to copy the whole array from GLFW's shorter one).
+- **Offline test** (fake SDL3 on Bluetooth): all 15 buttons map to the right GLFW slots; axes 1.00/−1.00/0.00/0.50, triggers −1 released / 1 pressed; forced GLFW honoured; USB with a GLFW gamepad stays on GLFW; USB without one switches to SDL.
+- **To test:** Mac over Bluetooth (buttons, sticks, triggers, analog pedals, menus), then Windows over Bluetooth.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

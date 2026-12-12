@@ -583,6 +583,9 @@ DualSenseGame_LoadSettings()
 	ReadIniIfExists("DualSense", "GyroInvertX", &s.gyroInvertX);
 	ReadIniIfExists("DualSense", "GyroInvertY", &s.gyroInvertY);
 	ReadIniIfExists("DualSense", "TouchpadMap", &s.touchpadMap);
+	int32 padInput = s.padInput;
+	ReadIniIfExists("DualSense", "PadInput", &padInput);
+	s.padInput = padInput;
 	s.intensity = intensity;
 	DualSenseFX::SettingsChanged();
 #endif
@@ -642,6 +645,7 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "GyroInvertX", (int32)s.gyroInvertX);
 	StoreIni("DualSense", "GyroInvertY", (int32)s.gyroInvertY);
 	StoreIni("DualSense", "TouchpadMap", (int32)s.touchpadMap);
+	StoreIni("DualSense", "PadInput", (int32)s.padInput);
 #endif
 }
 
@@ -938,6 +942,10 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddVarBool8("DualSense", "Gyro invert left/right", &s.gyroInvertX, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Gyro invert up/down", &s.gyroInvertY, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Touchpad opens map", &s.touchpadMap, DSChanged);
+	static const char *padInputNames[] = { "Auto (SDL on Bluetooth)", "SDL", "GLFW" };
+	DebugMenuEntry *pi = DebugMenuAddVar("DualSense", "Buttons & sticks from", (int32_t*)&s.padInput, DSChanged, 1,
+	                                     0, DualSenseFX::PADINPUT_COUNT - 1, padInputNames);
+	DebugMenuEntrySetWrap(pi, true);
 	DebugMenuAddCmd("DualSense", "Test: explosion (full)", DSTestBlast);
 	DebugMenuAddCmd("DualSense", "Speaker: test tone", DSSpeakerTest);
 	DebugMenuAddVar("DualSense", "Speaker: pad volume byte (test)", (int32_t*)&s.speakerHidVolume, DSReleaseChanged, 10, 0, 255, nil);
