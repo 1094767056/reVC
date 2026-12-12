@@ -741,7 +741,7 @@ DualSenseMenu_Draw(int item, bool *disabled, bool hovering)
 	if(item == DSM_STATUS) {
 		*disabled = true;
 		if(!DualSenseFX::IsActive()) return TheText.Get("FDS_NON");
-		if(DualSenseFX::IsBluetooth()) return TheText.Get("FDS_BT");
+		if(DualSenseFX::IsBluetooth()) return TheText.Get(DualSenseFX::HapticsActive() ? "FDS_BHA" : "FDS_BT");
 		return TheText.Get(DualSenseFX::HapticsActive() ? "FDS_UHA" : "FDS_USB");
 	}
 	// effects items grey out with the master switch; gyro and touchpad are input, not effects

@@ -353,6 +353,16 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Offline test** (fake SDL3 on Bluetooth): all 15 buttons map to the right GLFW slots; axes 1.00/−1.00/0.00/0.50, triggers −1 released / 1 pressed; forced GLFW honoured; USB with a GLFW gamepad stays on GLFW; USB without one switches to SDL.
 - **To test:** Mac over Bluetooth (buttons, sticks, triggers, analog pedals, menus), then Windows over Bluetooth.
 
+## HD haptics over Bluetooth (13 Dec 2026, not yet in the game on hardware)
+
+- **Why:** over Bluetooth there's no USB sound card. The PS5 sends haptics as HID output reports instead, which no desktop OS implements. The Pico 2 W bridges (DS5Dongle and others) solve it in hardware; the goal here is software only, for every reVC player.
+- **Protocol** (after SAxense by Sdore/egormanga, MPL-2.0): report 0x32, 142 bytes on the wire; sub-packet 0x11 (7 bytes `FE 00 00 00 00 FF counter`) and 0x12 (64 bytes: u8 stereo interleaved at 3000 Hz = 32 frames); one report per 10.667 ms; CRC-32 over 0xA2 + bytes 0..137 at 138 (LE). Sub-packet header byte = id | 0x80 ("sized"), then the length.
+- **Probe** `tools/ds5bt-probe/ds5bt-probe.c`: opens the pad through SDL's gamepad API (full Bluetooth mode), then a second handle through `SDL_hid_open_path`, and sends test patterns. On macOS (SDL 3.4.22) the second handle opens while SDL holds the pad, and 750 writes went through with 0 failures. The user felt the sweep and the knocks, strong at full level, and the quiet 25 % buzz too. Left/right feel similar in the hand (the shell couples them, as over USB), but sound different on the desk.
+- **In reVC** (`DualSenseAudio`): `TryOpenBluetooth(serial)` (SDL3 only) picks the Bluetooth DualSense whose HID serial matches `SDL_GetGamepadSerial`, opens it and starts a sender thread. Each report: render 512 frames of the normal mixer at 48 kHz, take channels 3–4, low-pass (255-tap Blackman windowed sinc at 1.2 kHz), keep every 16th sample, u8 (128 ± 127). Timing uses absolute deadlines with `SDL_DelayPrecise`, and if it falls far behind it resyncs instead of bursting. 50 failed writes in a row (~0.5 s) mark the output dead: `CheckAlive` closes it, with a 10 s back-off before retrying on Bluetooth. The thread is a heap pointer plus an `atexit` stop, because a joinable `std::thread` destroyed at exit aborts the process.
+- `SpeakerAvailable()` is false on Bluetooth, so phone calls stay on the PC. Menu status: "BLUETOOTH WITH HAPTICS".
+- **Offline test** (fake SDL3 with HID functions, real module): two Bluetooth pads, the one with the matching serial picked; 112 reports at 10.666 ms each; 0 CRC errors, 0 header errors, 0 counter gaps; the left test cue only on the left channel (peak 121/127, ~159 Hz), the right only on the right; silence exactly 128; failing writes → closed.
+- **Speaker over Bluetooth:** a later step (SBC-encoded audio in another report).
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

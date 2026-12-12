@@ -94,6 +94,7 @@ typedef bool (*PFN3_GetGamepadSensorData)(void *, int, float *, int);
 typedef bool (*PFN3_GetGamepadButton)(void *, int);
 typedef bool (*PFN3_GetGamepadTouchpadFinger)(void *, int, int, bool *, float *, float *, float *);
 typedef int16_t (*PFN3_GetGamepadAxis)(void *, int);
+typedef const char *(*PFN3_GetGamepadSerial)(void *);
 
 // SDL2 signatures (SDL_bool is an int-sized enum)
 typedef int (*PFN2_InitSubSystem)(uint32_t);
@@ -149,6 +150,7 @@ static PFN3_GetGamepadSensorData GetGamepadSensorData3;
 static PFN3_GetGamepadButton GetGamepadButton3;
 static PFN3_GetGamepadTouchpadFinger GetGamepadTouchpadFinger3;
 static PFN3_GetGamepadAxis GetGamepadAxis3;
+static PFN3_GetGamepadSerial GetGamepadSerial3;
 
 static PFN2_InitSubSystem Init2;
 static PFN2_SetHint SetHint2;
@@ -227,6 +229,7 @@ BindSDL3()
 	LOADSYM(GetGamepadButton3, "SDL_GetGamepadButton");                   // optional: touchpad
 	LOADSYM(GetGamepadTouchpadFinger3, "SDL_GetGamepadTouchpadFinger");
 	LOADSYM(GetGamepadAxis3, "SDL_GetGamepadAxis");                       // optional: input over Bluetooth
+	LOADSYM(GetGamepadSerial3, "SDL_GetGamepadSerial");                   // optional: Bluetooth haptics
 	if(!GetError || !QuitSubSystem || !Free || !Init3 || !SetHint3 || !GetVersion3 || !GetGamepads3 ||
 	   !GetGamepadTypeForID3 || !OpenGamepad3 || !CloseGamepad3 || !GamepadConnected3 ||
 	   !SendGamepadEffect3 || !UpdateGamepads3 || !GetGamepadName3)
@@ -704,7 +707,8 @@ PlayHaptic(int cue, float strength, float pan)
 }
 
 // --- Phase 4b: controller speaker (forwarded to DualSenseAudio) ---
-bool SpeakerAvailable() { return HapticsLive() && gSettings.speakerPhone; }
+// the speaker is a USB-audio channel; the Bluetooth haptics output has no speaker
+bool SpeakerAvailable() { return HapticsLive() && gSettings.speakerPhone && !Audio::IsBluetooth(); }
 uint32_t SpeakerBegin(const void *owner) { return Audio::SpeakerBegin(owner); }
 uint32_t SpeakerFlush(const void *owner) { return Audio::SpeakerFlush(owner); }
 void SpeakerFeed(const void *owner, uint32_t gen, const int16_t *left, const int16_t *right, int frames, int rate)
@@ -2297,12 +2301,13 @@ PrintStatus()
 		      gTouchOk ? "OK" : "no data", gTouch.fingers);
 }
 
-// Open the controller's USB audio device while a pad is connected over USB, and
-// notice when it goes away. Without it everything stays on classic HID rumble.
+// Open the haptics output while a pad is connected: its USB audio device on USB, or
+// Bluetooth haptics reports on Bluetooth. Notice when it goes away. Without it everything
+// stays on classic HID rumble.
 static void
 UpdateAudio(uint32_t t)
 {
-	bool want = gSettings.enabled && gSettings.haptics && gPad && gPadEffectsOk && !gPadBluetooth;
+	bool want = gSettings.enabled && gSettings.haptics && gPad && gPadEffectsOk;
 	if(!want) {
 		if(Audio::IsOpen()) {
 			Audio::Close();
@@ -2315,11 +2320,16 @@ UpdateAudio(uint32_t t)
 	if(Audio::IsOpen()) {
 		if(t >= gNextAudioCheckMs) {
 			gNextAudioCheckMs = t + AUDIO_CHECK_MS;
-			if(!Audio::CheckAlive()) gNextAudioScanMs = t + 1000;
+			bool bt = Audio::IsBluetooth();
+			// Bluetooth: writes stopped working while the pad is still there; don't hammer it
+			if(!Audio::CheckAlive()) gNextAudioScanMs = t + (bt ? 10000 : 1000);
 		}
 	} else if(t >= gNextAudioScanMs) {
 		gNextAudioScanMs = t + AUDIO_SCAN_MS;
-		if(Audio::TryOpen()) {
+		bool opened = gPadBluetooth
+			? Audio::TryOpenBluetooth(sdl::GetGamepadSerial3 ? sdl::GetGamepadSerial3(gPad) : nullptr)
+			: Audio::TryOpen();
+		if(opened) {
 			gNextAudioCheckMs = t + AUDIO_CHECK_MS;
 			gSpeakerCfgPending = true;
 		}

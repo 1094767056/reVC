@@ -42,6 +42,11 @@ struct Shape
 };
 
 bool TryOpen();                // find + open the device (inits SDL audio on first use); false if none
+// Bluetooth: no sound card there. Open a second HID handle to the pad (SDL3's HID API) and
+// send the haptics channels as Bluetooth haptics reports (0x32: 3 kHz, 8-bit stereo).
+// serial: the pad's serial (SDL_GetGamepadSerial) to pick the right controller, or null.
+bool TryOpenBluetooth(const char *serial);
+bool IsBluetooth();            // open, and it's the Bluetooth output (no speaker there)
 void Close();
 bool IsOpen();
 bool CheckAlive();             // false if the open device went away (it is closed then)

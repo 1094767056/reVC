@@ -10,6 +10,9 @@
 #include <math.h>
 #include <atomic>
 #include <mutex>
+#include <thread>
+#include <chrono>
+#include <wchar.h>
 
 namespace DualSenseFX
 {
@@ -719,10 +722,294 @@ OpenBest()
 	return false;
 }
 
+// =====================================================================
+// Bluetooth output: haptics reports 0x32 through a second HID handle
+// =====================================================================
+//
+// Format (after SAxense by Sdore, MPL-2.0; confirmed on hardware with tools/ds5bt-probe):
+//   report 0x32, 142 bytes on the wire: id, tag/seq, sub-packets, zero padding, CRC-32
+//   sub-packet header: id (6 bits) | unknown (1 bit) | "sized" (1 bit), then a length byte
+//   0x11, 7 bytes: { 0xFE, 0, 0, 0, 0, 0xFF, counter }   (counter +1 per report)
+//   0x12, 64 bytes: haptics, unsigned 8-bit, stereo interleaved, 3000 Hz (32 frames)
+//   one report every 32 / 3000 s = 10.667 ms
+//   CRC-32 (reflected, 0xEDB88320) over 0xA2 then bytes 0..137, little endian at 138
+
+struct HidInfo3   // SDL3's SDL_hid_device_info
+{
+	char *path;
+	unsigned short vendor_id;
+	unsigned short product_id;
+	wchar_t *serial_number;
+	unsigned short release_number;
+	wchar_t *manufacturer_string;
+	wchar_t *product_string;
+	unsigned short usage_page;
+	unsigned short usage;
+	int interface_number;
+	int interface_class;
+	int interface_subclass;
+	int interface_protocol;
+	int bus_type;     // SDL_HID_API_BUS_BLUETOOTH = 2
+	HidInfo3 *next;
+};
+typedef int (*PFN_hid_init)(void);
+typedef HidInfo3 *(*PFN_hid_enumerate)(unsigned short, unsigned short);
+typedef void (*PFN_hid_free_enumeration)(HidInfo3 *);
+typedef void *(*PFN_hid_open_path)(const char *);
+typedef int (*PFN_hid_write)(void *, const unsigned char *, size_t);
+typedef void (*PFN_hid_close)(void *);
+typedef void (*PFN_DelayPrecise)(uint64_t);
+static PFN_hid_write HidWrite;
+static PFN_hid_close HidClose;
+static PFN_DelayPrecise DelayPrecise;
+
+static const int BT_RATE = 3000;
+static const int BT_FRAMES = 32;                       // per report
+static const int BT_DECIM = RATE / BT_RATE;            // 16
+static const int BT_IN_FRAMES = BT_FRAMES * BT_DECIM;  // 512 frames at 48 kHz per report
+static const int BT_REPORT_LEN = 142;
+static const int BT_TAPS = 255;                        // decimation low-pass, odd length
+static const int BT_MAX_FAILS = 50;                    // ~0.5 s of failed writes = gone
+static const double BT_PI = 3.14159265358979323846;    // (M_PI isn't standard: MSVC)
+
+static void *gBtDev = nullptr;
+static std::thread *gBtThread = nullptr;   // a pointer: a joinable std::thread destroyed at exit aborts
+static std::atomic<bool> gBtRun(false);
+static std::atomic<bool> gBtFailed(false);
+static float gBtFir[BT_TAPS];
+static float gBtHist[2][BT_TAPS - 1 + BT_IN_FRAMES];   // per actuator: filter history + this block
+static uint32_t gBtCrcTable[256];
+
+static void
+BtInitTables()
+{
+	// windowed-sinc low-pass at 1.2 kHz (output Nyquist is 1.5 kHz), Blackman window, unity DC gain
+	const double fc = 1200.0 / RATE;
+	double sum = 0.0;
+	for(int i = 0; i < BT_TAPS; i++) {
+		double m = i - (BT_TAPS - 1) / 2.0;
+		double sinc = m == 0.0 ? 2.0 * fc : sin(2.0 * BT_PI * fc * m) / (BT_PI * m);
+		double w = 0.42 - 0.5 * cos(2.0 * BT_PI * i / (BT_TAPS - 1)) + 0.08 * cos(4.0 * BT_PI * i / (BT_TAPS - 1));
+		gBtFir[i] = (float)(sinc * w);
+		sum += gBtFir[i];
+	}
+	for(int i = 0; i < BT_TAPS; i++) gBtFir[i] = (float)(gBtFir[i] / sum);
+	for(uint32_t n = 0; n < 256; n++) {
+		uint32_t c = n;
+		for(int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+		gBtCrcTable[n] = c;
+	}
+	memset(gBtHist, 0, sizeof(gBtHist));
+}
+
+static uint32_t
+BtCrc(const uint8_t *data, int len)
+{
+	uint32_t crc = 0xFFFFFFFFu;
+	crc = gBtCrcTable[(crc ^ 0xA2) & 0xFF] ^ (crc >> 8);   // output-report seed byte
+	for(int i = 0; i < len; i++) crc = gBtCrcTable[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
+	return ~crc;
+}
+
+static uint8_t
+BtSample(float x)
+{
+	int v = (int)lrintf(128.0f + 127.0f * x);
+	return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+// One report's worth: render 512 frames, keep the actuator channels, low-pass + take every 16th.
+static void
+BtBuildReport(uint8_t *rep, uint8_t counter)
+{
+	const int H = BT_TAPS - 1;
+	float buf[BLOCK_FRAMES * CHANNELS];
+	for(int done = 0; done < BT_IN_FRAMES; ) {
+		int n = BT_IN_FRAMES - done < BLOCK_FRAMES ? BT_IN_FRAMES - done : BLOCK_FRAMES;
+		Render(buf, n);
+		for(int i = 0; i < n; i++) {
+			gBtHist[0][H + done + i] = buf[i * CHANNELS + 2];
+			gBtHist[1][H + done + i] = buf[i * CHANNELS + 3];
+		}
+		done += n;
+	}
+	memset(rep, 0, BT_REPORT_LEN);
+	rep[0] = 0x32;
+	rep[1] = 0;                                  // tag 0, seq 0 (as in the probe)
+	rep[2] = 0x11 | 0x80; rep[3] = 7;            // packet 0x11, sized, 7 bytes
+	rep[4] = 0xFE; rep[9] = 0xFF; rep[10] = counter;
+	rep[11] = 0x12 | 0x80; rep[12] = 64;         // packet 0x12, sized, 64 bytes of samples
+	for(int f = 0; f < BT_FRAMES; f++) {
+		int end = H + (f + 1) * BT_DECIM - 1;   // newest input sample for this output
+		float acc[2] = { 0.0f, 0.0f };
+		for(int ch = 0; ch < 2; ch++) {
+			const float *x = &gBtHist[ch][end - H];
+			float a = 0.0f;
+			for(int k = 0; k < BT_TAPS; k++) a += gBtFir[k] * x[k];
+			acc[ch] = a;
+		}
+		rep[13 + 2 * f] = BtSample(acc[0]);      // left actuator
+		rep[14 + 2 * f] = BtSample(acc[1]);      // right actuator
+	}
+	// keep the last H input samples as history for the next block
+	for(int ch = 0; ch < 2; ch++) memmove(gBtHist[ch], &gBtHist[ch][BT_IN_FRAMES], H * sizeof(float));
+	uint32_t crc = BtCrc(rep, BT_REPORT_LEN - 4);
+	rep[BT_REPORT_LEN - 4] = crc & 0xFF;
+	rep[BT_REPORT_LEN - 3] = (crc >> 8) & 0xFF;
+	rep[BT_REPORT_LEN - 2] = (crc >> 16) & 0xFF;
+	rep[BT_REPORT_LEN - 1] = (crc >> 24) & 0xFF;
+}
+
+static void
+BtThreadFn()
+{
+	using clock = std::chrono::steady_clock;
+	const auto period = std::chrono::nanoseconds(1000000000LL * BT_FRAMES / BT_RATE);
+	auto next = clock::now();
+	uint8_t rep[BT_REPORT_LEN];
+	uint8_t counter = 0;
+	int fails = 0;
+	while(gBtRun.load()) {
+		BtBuildReport(rep, counter++);
+		if(HidWrite(gBtDev, rep, BT_REPORT_LEN) < 0) {
+			if(++fails >= BT_MAX_FAILS) {
+				gBtFailed = true;   // the pad went away; CheckAlive() closes us
+				break;
+			}
+		} else
+			fails = 0;
+		next += period;
+		auto now = clock::now();
+		if(now - next > period * 4) next = now;   // fell far behind (a hitch): don't burst to catch up
+		if(next > now) {
+			if(DelayPrecise)
+				DelayPrecise((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count());
+			else
+				std::this_thread::sleep_until(next);
+		}
+	}
+}
+
+// "a0:5a:5c:..." / L"A05A5C..." -> "a05a5c..." for comparing serials
+static void
+NormSerial(const char *in, const wchar_t *win, char *out, int size)
+{
+	int n = 0;
+	for(int i = 0; n < size - 1; i++) {
+		int c = in ? (unsigned char)in[i] : win ? (int)win[i] : 0;
+		if(!c) break;
+		if(c < 128 && isxdigit(c)) out[n++] = (char)tolower(c);
+	}
+	out[n] = '\0';
+}
+
+static void
+CloseBluetooth()
+{
+	if(!gBtDev) return;
+	gBtRun = false;
+	if(gBtThread) {
+		if(gBtThread->joinable()) gBtThread->join();
+		delete gBtThread;
+		gBtThread = nullptr;
+	}
+	HidClose(gBtDev);
+	gBtDev = nullptr;
+}
+
+static void
+CloseBluetoothAtExit()
+{
+	CloseBluetooth();
+}
+
+bool
+TryOpenBluetooth(const char *serial)
+{
+	if(IsOpen()) return true;
+	if(detail::SdlMajor() != 3) {
+		if(!gWarnedMissing) {
+			gWarnedMissing = true;
+			DALOG("haptics: Bluetooth haptics need SDL3 (this is SDL %d); classic rumble is used.", detail::SdlMajor());
+		}
+		return false;
+	}
+	PFN_hid_init hidInit = (PFN_hid_init)detail::SdlSym("SDL_hid_init");
+	PFN_hid_enumerate hidEnum = (PFN_hid_enumerate)detail::SdlSym("SDL_hid_enumerate");
+	PFN_hid_free_enumeration hidFree = (PFN_hid_free_enumeration)detail::SdlSym("SDL_hid_free_enumeration");
+	PFN_hid_open_path hidOpen = (PFN_hid_open_path)detail::SdlSym("SDL_hid_open_path");
+	HidWrite = (PFN_hid_write)detail::SdlSym("SDL_hid_write");
+	HidClose = (PFN_hid_close)detail::SdlSym("SDL_hid_close");
+	DelayPrecise = (PFN_DelayPrecise)detail::SdlSym("SDL_DelayPrecise");
+	if(!hidInit || !hidEnum || !hidFree || !hidOpen || !HidWrite || !HidClose) {
+		if(!gWarnedMissing) {
+			gWarnedMissing = true;
+			DALOG("haptics: this SDL has no HID API; classic rumble is used over Bluetooth.");
+		}
+		return false;
+	}
+	static bool hidInited = false;
+	if(!hidInited) {
+		if(hidInit() != 0) return false;
+		hidInited = true;
+	}
+
+	char want[64] = "";
+	NormSerial(serial, nullptr, want, sizeof(want));
+	HidInfo3 *list = hidEnum(0x054C, 0), *pick = nullptr;
+	int found = 0;
+	for(HidInfo3 *d = list; d; d = d->next) {
+		if(d->bus_type != 2 || (d->product_id != 0x0CE6 && d->product_id != 0x0DF2)) continue;
+		found++;
+		char have[64];
+		NormSerial(nullptr, d->serial_number, have, sizeof(have));
+		if(!pick || (want[0] && !strcmp(want, have))) pick = d;
+	}
+	if(!pick) {
+		hidFree(list);
+		if(!gWarnedMissing) {
+			gWarnedMissing = true;
+			DALOG("haptics: no DualSense on Bluetooth in the HID list; classic rumble is used.");
+		}
+		return false;
+	}
+	gBtDev = hidOpen(pick->path);
+	if(!gBtDev) {
+		DALOG("haptics: can't open the controller's Bluetooth HID handle (%s); classic rumble is used.", detail::SdlError());
+		hidFree(list);
+		gWarnedMissing = true;
+		return false;
+	}
+	snprintf(gDeviceName, sizeof(gDeviceName), "Bluetooth haptics (%d Hz)", BT_RATE);
+	gDeviceChannels = 2;
+	if(found > 1) DALOG("haptics: %d DualSense controllers on Bluetooth; using the one matching serial \"%s\"", found, serial ? serial : "?");
+	hidFree(list);
+
+	BtInitTables();
+	gBtFailed = false;
+	gBtRun = true;
+	gBtThread = new std::thread(BtThreadFn);
+	static bool atExitSet = false;
+	if(!atExitSet) {
+		atExitSet = true;
+		atexit(CloseBluetoothAtExit);   // any exit path: stop the sender before SDL goes away
+	}
+	gWarnedMissing = false;
+	DALOG("haptics: using %s, a report every %.2f ms", gDeviceName, 1000.0 * BT_FRAMES / BT_RATE);
+	return true;
+}
+
+bool
+IsBluetooth()
+{
+	return gBtDev != nullptr;
+}
+
+
 bool
 IsOpen()
 {
-	return gStream3 != nullptr || gDevice2 != 0;
+	return gStream3 != nullptr || gDevice2 != 0 || gBtDev != nullptr;
 }
 
 bool
@@ -745,6 +1032,7 @@ TryOpen()
 void
 Close()
 {
+	CloseBluetooth();
 	if(gStream3) {
 		DestroyStream3(gStream3);   // also closes the device
 		gStream3 = nullptr;
@@ -780,7 +1068,9 @@ CheckAlive()
 {
 	if(!IsOpen()) return false;
 	bool alive = true;
-	if(gStream3) {
+	if(gBtDev) {
+		alive = !gBtFailed.load();
+	} else if(gStream3) {
 		// SDL3 doesn't move a stream opened on a specific device; check it's still listed
 		int count = 0;
 		uint32_t *ids = GetPlaybackDevices3(&count);
