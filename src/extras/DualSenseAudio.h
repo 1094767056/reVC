@@ -57,6 +57,8 @@ const char *DeviceName();
 int DeviceChannels();
 
 void SetVolume(float v);              // master haptics gain, 0..2
+void SetBluetoothLevel(float v);      // extra gain for the Bluetooth output, 0..2 (it's much stronger than USB)
+void SetBluetoothPacketByte(int v);   // debug: byte 5 of Bluetooth sub-packet 0x11 (0xFF as captured)
 void SetRumble(float low, float high); // motor emulation, 0..1 each (0 = off)
 void Play(const Shape &s, float strength, float pan, float delay = 0.0f); // delay in s
 void StopAll();                       // drop all cues and rumble

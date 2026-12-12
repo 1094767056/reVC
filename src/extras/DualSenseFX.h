@@ -214,6 +214,8 @@ struct Settings
 	bool gyroInvertY;
 	bool touchpadMap;    // touchpad click opens/closes the map; swipe pans it, pinch zooms
 	int padInput;        // PADINPUT_*: where the game reads buttons/sticks from
+	int btHapticsLevel;  // 0..200 %: Bluetooth haptics level on top of the haptics volume
+	int btPacketByte;    // debug, not saved: byte 5 of Bluetooth haptics sub-packet 0x11
 	// debug only, not saved:
 	int ledProbe;        // -1 off, 0..4 lights just that LED bit
 	int testWeapon;      // 0 off, else force a WeaponClass on R2/L2 for testing

@@ -779,6 +779,8 @@ static std::atomic<bool> gBtFailed(false);
 static float gBtFir[BT_TAPS];
 static float gBtHist[2][BT_TAPS - 1 + BT_IN_FRAMES];   // per actuator: filter history + this block
 static uint32_t gBtCrcTable[256];
+static std::atomic<float> gBtLevel(0.5f);
+static std::atomic<int> gBtPacketByte(0xFF);
 
 static void
 BtInitTables()
@@ -837,8 +839,9 @@ BtBuildReport(uint8_t *rep, uint8_t counter)
 	rep[0] = 0x32;
 	rep[1] = 0;                                  // tag 0, seq 0 (as in the probe)
 	rep[2] = 0x11 | 0x80; rep[3] = 7;            // packet 0x11, sized, 7 bytes
-	rep[4] = 0xFE; rep[9] = 0xFF; rep[10] = counter;
+	rep[4] = 0xFE; rep[9] = (uint8_t)gBtPacketByte.load(std::memory_order_relaxed); rep[10] = counter;
 	rep[11] = 0x12 | 0x80; rep[12] = 64;         // packet 0x12, sized, 64 bytes of samples
+	const float level = gBtLevel.load(std::memory_order_relaxed);
 	for(int f = 0; f < BT_FRAMES; f++) {
 		int end = H + (f + 1) * BT_DECIM - 1;   // newest input sample for this output
 		float acc[2] = { 0.0f, 0.0f };
@@ -846,7 +849,7 @@ BtBuildReport(uint8_t *rep, uint8_t counter)
 			const float *x = &gBtHist[ch][end - H];
 			float a = 0.0f;
 			for(int k = 0; k < BT_TAPS; k++) a += gBtFir[k] * x[k];
-			acc[ch] = a;
+			acc[ch] = a * level;
 		}
 		rep[13 + 2 * f] = BtSample(acc[0]);      // left actuator
 		rep[14 + 2 * f] = BtSample(acc[1]);      // right actuator
@@ -998,6 +1001,9 @@ TryOpenBluetooth(const char *serial)
 	DALOG("haptics: using %s, a report every %.2f ms", gDeviceName, 1000.0 * BT_FRAMES / BT_RATE);
 	return true;
 }
+
+void SetBluetoothLevel(float v) { gBtLevel = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
+void SetBluetoothPacketByte(int v) { gBtPacketByte = v < 0 ? 0 : v > 255 ? 255 : v; }
 
 bool
 IsBluetooth()

@@ -586,6 +586,9 @@ DualSenseGame_LoadSettings()
 	int32 padInput = s.padInput;
 	ReadIniIfExists("DualSense", "PadInput", &padInput);
 	s.padInput = padInput;
+	int32 btLevel = s.btHapticsLevel;
+	ReadIniIfExists("DualSense", "BluetoothHapticsLevel", &btLevel);
+	s.btHapticsLevel = btLevel;
 	s.intensity = intensity;
 	DualSenseFX::SettingsChanged();
 #endif
@@ -646,6 +649,7 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "GyroInvertY", (int32)s.gyroInvertY);
 	StoreIni("DualSense", "TouchpadMap", (int32)s.touchpadMap);
 	StoreIni("DualSense", "PadInput", (int32)s.padInput);
+	StoreIni("DualSense", "BluetoothHapticsLevel", (int32)s.btHapticsLevel);
 #endif
 }
 
@@ -913,6 +917,8 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddVar("DualSense", "Click offset %", (int32_t*)&s.snapOffset, DSChanged, 2, -20, 20, nil);
 	DebugMenuAddVarBool8("DualSense", "HD haptics (USB)", &s.haptics, DSChanged);
 	DebugMenuAddVar("DualSense", "Haptics volume %", (int32_t*)&s.hapticsVolume, DSChanged, 10, 0, 200, nil);
+	DebugMenuAddVar("DualSense", "Bluetooth haptics level %", (int32_t*)&s.btHapticsLevel, DSChanged, 5, 0, 200, nil);
+	DebugMenuAddVar("DualSense", "Bluetooth haptics packet byte", (int32_t*)&s.btPacketByte, DSChanged, 16, 0, 255, nil);
 	DebugMenuAddVarBool8("DualSense", "Rumble through haptics", &s.hapticRumble, DSChanged);
 	// the debug menu shows strings[value - lowerBound], and this list starts at 1 (no "none")
 	static const char *cueNames[DualSenseFX::HC_COUNT - 1];
