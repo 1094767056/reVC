@@ -39,9 +39,9 @@ macOS (Apple Silicon, macOS 15 or newer)
 The controller
 --------------
 
-Everything works with the DualSense on a USB data cable. Over Bluetooth you get the
-lightbar, LEDs, adaptive triggers, rumble, gyro and touchpad; HD haptics and the
-speaker need USB.
+Everything works with the DualSense on a USB data cable. Over Bluetooth everything
+works except the controller speaker (phone calls stay on your computer); HD haptics
+there feel a bit coarser than on USB.
 Options > Controls > Controller type > DualSense gives PS5 button prompts.
 Options > Controls > DualSense has the everyday settings. The debug menu (Ctrl+M or
 the PS button) has every detail.

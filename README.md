@@ -25,6 +25,8 @@ OpenAL builds, controller on USB):
   a V-twin), menu and pickup ticks. It falls back to classic rumble when haptics aren't
   available.
 * **Phone calls and ringing** on the controller's speaker.
+* **USB or Bluetooth:** everything over USB, and everything but the speaker over Bluetooth,
+  HD haptics included.
 * **Gyro aiming** in scopes (optionally on foot too), and the **touchpad opens the map**:
   drag to pan it, pinch to zoom.
 * **Modern pad controls:** R2/L2 layout, console-style lock-on, a camera that follows

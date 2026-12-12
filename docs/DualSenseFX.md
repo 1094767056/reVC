@@ -5,9 +5,10 @@ player LEDs, adaptive triggers, rumble, HD haptics, the built-in speaker, gyro a
 and the touchpad, plus modern pad controls and a few camera and menu improvements.
 
 It runs on **Linux**, **Windows 10/11** and **macOS** (tested on Apple Silicon). With the
-DualSense on **USB** you get everything. On **Bluetooth** you get the lightbar, player
-LEDs, adaptive triggers, rumble, gyro and touchpad. HD haptics and the speaker need USB,
-because they come through the controller's USB audio device.
+DualSense on **USB** you get everything. On **Bluetooth** you get everything except the
+speaker: lightbar, player LEDs, adaptive triggers, gyro, touchpad, and HD haptics (with
+SDL3). Bluetooth haptics feel a bit coarser than over USB, and phone calls stay on your
+computer's speakers.
 
 Nothing here touches your save games. Without a DualSense, or without SDL, the game
 runs exactly like stock reVC.
@@ -82,6 +83,9 @@ device. This gives much finer feedback than classic rumble motors. Without the a
 device (Bluetooth, or the device can't be opened) everything falls back to classic
 rumble automatically.
 
+- **Over Bluetooth** the same effects are sent in the controller's Bluetooth haptics
+  format (3 kHz, 8-bit, the format the PS5 uses). Smooth effects feel like USB, sharp ones
+  a bit harder. "Bluetooth haptics level %" in the debug menu sets their strength.
 - **Gunshots:** a per-weapon "kick" waveform, panned toward the hand that fired.
   Automatic weapons keep a light buzz under the individual shots.
 - **Fighting:** punches, kicks and melee weapons, with strength that follows the
@@ -314,7 +318,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
   `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,
   `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
-  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW)
+  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsLevel`
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
   `L3Sprint`, `SprintToggle`, `AutoAim`, `AutoAimSkipCops`, `SirenDoubleClick`,
   `CamAutoFollow`, `CamFollowDelay`, `CamFollowSpeed`, `AnalogPedals`,
@@ -349,6 +353,7 @@ shows the build's git hash.
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
+| Bluetooth: haptics feel like plain rumble | The log should say `haptics: using Bluetooth haptics (3000 Hz)`. That needs SDL3. Without it, effects fall back to classic rumble. |
 | Bluetooth: lightbar works but buttons don't | Effects switch the controller to its full Bluetooth mode, which only SDL can read, so reVC then takes buttons and sticks from SDL. The log should say `controller input: SDL (Bluetooth)`. If it doesn't, set debug menu → DualSense → "Buttons & sticks from" to SDL. |
 | Gyro or touchpad does nothing | The log should say `gyro: on`. Both need SDL3 (or SDL2 2.0.14+) and the controller seen as a PS5 pad, the same as the effects. |
 | The view creeps slowly with gyro on | Put the controller down for a second so it recalibrates. "Print status" in the debug menu shows the measured drift. |
