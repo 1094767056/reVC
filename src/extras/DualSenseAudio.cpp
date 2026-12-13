@@ -844,7 +844,7 @@ static float gBtFir[BT_TAPS];
 static float gBtHist[2][BT_TAPS - 1 + BT_IN_FRAMES];   // per actuator: filter history + this block
 static uint32_t gBtCrcTable[256];
 static std::atomic<float> gBtLevel(1.0f);
-static std::atomic<int> gBtBufferLength(48);   // the pad's audio buffer length (DS5Dongle default 48, 16..128)
+static std::atomic<int> gBtBufferLength(48);   // the pad's audio buffer length (DS5Dongle: default 48, 16..128)
 static std::atomic<bool> gBtTwoFrames(true);   // two frames per report (DS5Dongle's default): half the reports
 
 // ---- Bluetooth speaker: libopus, loaded at runtime like SDL ----
@@ -1329,7 +1329,7 @@ TryOpenBluetooth(const char *serial)
 }
 
 void SetBluetoothLevel(float v) { gBtLevel = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
-void SetBluetoothBufferLength(int v) { gBtBufferLength = v < 16 ? 16 : v > 128 ? 128 : v; }
+void SetBluetoothBufferLength(int v) { gBtBufferLength = v < 16 ? 16 : v > 255 ? 255 : v; }   // one byte; DS5Dongle stops at 128
 void SetBluetoothTwoFrames(bool on) { gBtTwoFrames = on; }
 
 void

@@ -413,7 +413,8 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Speaker audio stutters a little over Bluetooth on Windows** (Linux and Mac are clean). Likely uneven `SDL_hid_write` completion on Windows' Bluetooth HID stack, so reports arrive late and the pad's buffer runs dry. Changes:
   - The sender logs a timing report every 10 s when writes were slow (longer than one report period), reports went out over half a period late, it had to resync, or writes failed (with `REVC_DUALSENSE_DEBUG=1`, always): `bluetooth: N reports in 10 s; write avg/max; slow; late (worst); resyncs; failed`. Offline check with a fake HID that takes 40 ms every 25th write: reported exactly, and the catch-up kept 470 reports per 10 s.
   - Windows only: the sender thread asks SDL for `SDL_THREAD_PRIORITY_TIME_CRITICAL`, like SDL's own audio threads.
-  - First thing to try without a rebuild: debug "Bluetooth haptics buffer" 96 or 128 (default 48), the pad's own audio buffer.
+  - **Hardware (Windows, 13 Dec):** "Bluetooth haptics buffer" 96 almost cured the stutter, 128 near perfect (about 2 tiny ones in 40 sounds). So the cause is uneven delivery, which a bigger pad buffer rides out.
+- **v1.3.1:** the buffer setting is now saved (`BluetoothHapticsBuffer`). Default **128 on Windows**, 48 elsewhere (clean there, and less delay). The debug range goes to 255 (it's one byte) to try more on Windows; DS5Dongle stops at 128, so above that is untested on the pad.
 
 ## Phase 4 plan (agreed)
 

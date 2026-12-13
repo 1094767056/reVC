@@ -529,7 +529,11 @@ DefaultSettings()
 	s.touchpadMap = true;
 	s.padInput = PADINPUT_AUTO;
 	s.btHapticsLevel = 100;  // same as USB (with signed samples; see DualSenseAudio)
-	s.btBufferLength = 48;
+#ifdef _WIN32
+	s.btBufferLength = 128; // Windows delivers the reports less evenly: 48 stutters, 128 is near perfect (user test)
+#else
+	s.btBufferLength = 48;  // DS5Dongle's default; clean on Linux and macOS
+#endif
 	s.btTwoFrames = true;
 	s.ledProbe = -1;
 	s.testWeapon = 0;
@@ -1991,7 +1995,7 @@ SettingsChanged()
 	gSettings.gyroSensitivity = ClampI(gSettings.gyroSensitivity, 10, 400);
 	gSettings.padInput = ClampI(gSettings.padInput, 0, PADINPUT_COUNT - 1);
 	gSettings.btHapticsLevel = ClampI(gSettings.btHapticsLevel, 0, 200);
-	gSettings.btBufferLength = ClampI(gSettings.btBufferLength, 16, 128);
+	gSettings.btBufferLength = ClampI(gSettings.btBufferLength, 16, 255);
 	gSettings.speakerHidVolume = ClampI(gSettings.speakerHidVolume, 0, 255);
 	gSettings.speakerPath = ClampI(gSettings.speakerPath, 0, SPEAKER_PATH_COUNT - 1);
 	gSpeakerCfgPending = true;

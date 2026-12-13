@@ -331,7 +331,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
   `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone` (Sounds on controller), `PoliceScanner`, `RingBuzz`, `SpeakerVolume`,
   `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
-  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsGain`
+  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsGain`, `BluetoothHapticsBuffer` (the controller's audio buffer over Bluetooth: 48, on Windows 128)
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
   `L3Sprint`, `SprintToggle`, `AutoAim`, `AutoAimSkipCops`, `SirenDoubleClick`,
   `CamAutoFollow`, `CamFollowDelay`, `CamFollowSpeed`, `AnalogPedals`,
@@ -367,7 +367,7 @@ shows the build's git hash.
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | R2 drives but doesn't fire on foot | A controls file from an older setup has nothing on Fire. Options → Controls → controller setup: put Fire on R2 (JOY 6). |
-| Bluetooth: the speaker or haptics stutter (seen on Windows) | Debug menu → DualSense → raise "Bluetooth haptics buffer" (try 96 or 128). The log's `bluetooth:` lines show late or slow reports. |
+| Bluetooth: the speaker or haptics stutter | Debug menu → DualSense → raise "Bluetooth haptics buffer" (saved; 48 by default, 128 on Windows, where 48 stutters). The log's `bluetooth:` lines show late or slow reports. |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
 | Bluetooth: haptics feel like plain rumble | The log should say `haptics: using Bluetooth haptics (3000 Hz)`. That needs SDL3. Without it, effects fall back to classic rumble. |
 | Bluetooth: lightbar works but buttons don't | Effects switch the controller to its full Bluetooth mode, which only SDL can read, so reVC then takes buttons and sticks from SDL. The log should say `controller input: SDL (Bluetooth)`. If it doesn't, set debug menu → DualSense → "Buttons & sticks from" to SDL. |
