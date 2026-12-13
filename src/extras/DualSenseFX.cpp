@@ -519,6 +519,7 @@ DefaultSettings()
 	s.menuBuzz = true;
 	s.pickupBuzz = true;
 	s.speakerPhone = true;
+	s.policeScanner = true;
 	s.ringBuzz = true;
 	s.speakerVolume = 100;
 	s.gyroAim = GYRO_SCOPES;
@@ -724,6 +725,19 @@ PlayHaptic(int cue, float strength, float pan)
 // the speaker is a USB-audio channel; the Bluetooth haptics output has no speaker
 // over Bluetooth only while the speaker audio is really going out (libopus found, encoder fine)
 bool SpeakerAvailable() { return HapticsLive() && gSettings.speakerPhone && (!Audio::IsBluetooth() || Audio::BluetoothSpeakerReady()); }
+
+bool
+SpeakerSfxAvailable(int route)
+{
+	if(route == SPEAKER_SFX_SOUNDS) return SpeakerAvailable();
+	if(route == SPEAKER_SFX_SCANNER)
+		return HapticsLive() && gSettings.policeScanner && (!Audio::IsBluetooth() || Audio::BluetoothSpeakerReady());
+	return false;
+}
+void SpeakerSfxPlay(int id, const int16_t *pcm, int frames, int rate, bool loop, int loopStart, int loopEnd, float gain)
+{ Audio::SfxPlay(id, pcm, frames, rate, loop, loopStart, loopEnd, gain); }
+void SpeakerSfxGain(int id, float gain) { Audio::SfxGain(id, gain); }
+void SpeakerSfxStop(int id) { Audio::SfxStop(id); }
 uint32_t SpeakerBegin(const void *owner) { return Audio::SpeakerBegin(owner); }
 uint32_t SpeakerFlush(const void *owner) { return Audio::SpeakerFlush(owner); }
 void SpeakerFeed(const void *owner, uint32_t gen, const int16_t *left, const int16_t *right, int frames, int rate)
@@ -2336,7 +2350,7 @@ UpdateAudio(uint32_t t)
 	Audio::SetBluetoothLevel((float)gSettings.btHapticsLevel / 100.0f);
 	Audio::SetBluetoothBufferLength(gSettings.btBufferLength);
 	Audio::SetBluetoothTwoFrames(gSettings.btTwoFrames);
-	Audio::SetBluetoothSpeaker(gSettings.speakerPhone != 0,
+	Audio::SetBluetoothSpeaker(gSettings.speakerPhone || gSettings.policeScanner,
 	                           gSettings.speakerPath == SPEAKER_PATH_HEADPHONES || gSettings.speakerPath == SPEAKER_PATH_MONO_HP);
 	Audio::SetSpeakerVolume((float)gSettings.speakerVolume / 100.0f);
 	if(Audio::IsOpen()) {

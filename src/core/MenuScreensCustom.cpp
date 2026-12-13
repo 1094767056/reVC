@@ -823,6 +823,7 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_CFO_DYNAMIC,	"FDS_HAP", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_HAPTICS>, DualSenseMenuPress<DSM_HAPTICS>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_ENG", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_ENGINE>, DualSenseMenuPress<DSM_ENGINE>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_PHN", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_PHONE>, DualSenseMenuPress<DSM_PHONE>) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC,	"FDS_SCN", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_SCANNER>, DualSenseMenuPress<DSM_SCANNER>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_SPK", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_SPEAKER>, DualSenseMenuPress<DSM_SPEAKER>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_GYR", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_GYRO>, DualSenseMenuPress<DSM_GYRO>) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC,	"FDS_GSE", { new CCFODynamic(nil, nil, nil, DualSenseMenuDraw<DSM_GYROSENS>, DualSenseMenuPress<DSM_GYROSENS>) }, 0, 0, MENUALIGN_LEFT,

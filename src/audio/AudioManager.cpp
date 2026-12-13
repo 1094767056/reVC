@@ -708,6 +708,11 @@ cAudioManager::AddSampleToRequestedQueue()
 #ifdef AUDIO_REFLECTIONS
 	bool8 bReflections;
 #endif
+#ifdef DUALSENSE_FX
+	// the tag is for this one sound: the next one starts untagged, whatever happens here
+	uint8 padRoute = m_sQueueSample.m_nPadRoute;
+	m_sQueueSample.m_nPadRoute = PAD_ROUTE_NONE;
+#endif
 
 	if (m_sQueueSample.m_nSampleIndex < TOTAL_AUDIO_SAMPLES) {
 		finalPriority = m_sQueueSample.m_nPriority * (MAX_VOLUME - m_sQueueSample.m_nVolume);
@@ -732,6 +737,10 @@ cAudioManager::AddSampleToRequestedQueue()
 			m_sQueueSample.m_nReflectionDelay = 0;
 		}
 		m_sQueueSample.m_bReflections = FALSE;
+#ifdef DUALSENSE_FX
+		if (padRoute != PAD_ROUTE_NONE)
+			bReflections = FALSE;   // no room echo for sounds that may go to the controller
+#endif
 
 		if ( m_bIsSurround && m_sQueueSample.m_bIs2D )
 			m_sQueueSample.m_nFrontRearPan = 30;
@@ -742,6 +751,9 @@ cAudioManager::AddSampleToRequestedQueue()
 #endif
 
 		m_aRequestedQueue[m_nActiveQueue][sampleIndex] = m_sQueueSample;
+#ifdef DUALSENSE_FX
+		m_aRequestedQueue[m_nActiveQueue][sampleIndex].m_nPadRoute = padRoute;
+#endif
 
 		AddDetailsToRequestedOrderList(sampleIndex);
 #ifdef AUDIO_REFLECTIONS
@@ -1273,6 +1285,14 @@ cAudioManager::ProcessActiveQueues()
 							SampleManager.InitialiseChannel(k, m_asActiveSamples[k].m_nSampleIndex, m_asActiveSamples[k].m_nBankIndex);
 #else
 						if (SampleManager.InitialiseChannel(k, m_asActiveSamples[k].m_nSampleIndex, m_asActiveSamples[k].m_nBankIndex)) {
+#endif
+#if defined(DUALSENSE_FX) && defined(AUDIO_OAL)
+							{
+								// a hard-panned half of a 2D stereo pair counts half in the controller's mono mix
+								const tSound &s = m_asActiveSamples[k];
+								float panWeight = s.m_bIs2D ? 1.0f - Abs((int32)s.m_nPan - 63) / 127.0f : 1.0f;
+								SampleManager.SetChannelPadRoute(k, s.m_nPadRoute, panWeight);
+							}
 #endif
 #ifdef USE_TIME_SCALE_FOR_AUDIO
 							SampleManager.SetChannelFrequency(k, m_asActiveSamples[k].m_nFrequency * timeScale);

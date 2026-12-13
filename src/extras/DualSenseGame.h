@@ -42,7 +42,8 @@ enum
 	DSM_RUMBLE,    // off / rumble strength
 	DSM_HAPTICS,   // off / HD haptics volume
 	DSM_ENGINE,    // off / engine buzz strength
-	DSM_PHONE,     // phone calls + ringing on the pad speaker
+	DSM_PHONE,     // "Sounds on controller": calls, ringing, pickups, reload on the pad speaker
+	DSM_SCANNER,   // the police radio on the pad speaker
 	DSM_SPEAKER,   // pad speaker volume
 	DSM_GYRO,      // gyro aiming: off / scopes / on foot
 	DSM_GYROSENS,  // gyro sensitivity

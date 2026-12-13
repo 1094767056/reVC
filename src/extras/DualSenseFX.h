@@ -204,7 +204,8 @@ struct Settings
 	bool damageBuzz;     // buzz when the player gets hurt
 	bool menuBuzz;       // menu navigation ticks
 	bool pickupBuzz;     // pickups, checkpoints, race countdown
-	bool speakerPhone;   // phone calls and ringing through the controller speaker
+	bool speakerPhone;   // "Sounds on controller": phone calls, ringing, pickups and the player's reload on the speaker
+	bool policeScanner;  // the game's police radio (dispatch + crackle) on the controller speaker
 	bool ringBuzz;       // with speakerPhone: the actuators vibrate along with the ringing
 	int speakerVolume;   // 0..200 %
 	// --- motion and touchpad (read through SDL; GLFW doesn't see them) ---
@@ -358,6 +359,16 @@ void SpeakerPlay(const void *owner, bool playing);
 void SpeakerSetGain(const void *owner, float gain); // the source's own volume, 0..1
 void SpeakerEnd(const void *owner);
 void SpeakerMarkRinging(const void *owner); // this source is a ringtone: vibrate along (if enabled)
+
+// v1.3: the game's own short sounds on the speaker. The sample manager mirrors chosen sound
+// channels here (and mutes them in OpenAL): route SPEAKER_SFX_SOUNDS = pickups and the player's
+// reload ("Sounds on controller"), SPEAKER_SFX_SCANNER = the police radio ("Police scanner").
+// id = the sound channel. Game thread.
+enum { SPEAKER_SFX_NONE = 0, SPEAKER_SFX_SOUNDS = 1, SPEAKER_SFX_SCANNER = 2 };
+bool SpeakerSfxAvailable(int route);
+void SpeakerSfxPlay(int id, const int16_t *pcm, int frames, int rate, bool loop, int loopStart, int loopEnd, float gain);
+void SpeakerSfxGain(int id, float gain);
+void SpeakerSfxStop(int id);
 void SpeakerTestTone();          // debug: 0.5 s beep on the speaker
 
 // Motion and touchpad. PollInput once per frame before the game reads its pads; the

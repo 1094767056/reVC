@@ -50,6 +50,9 @@
 #ifdef AUDIO_OAL_USE_OPUS
 #include <opusfile.h>
 #endif
+#ifdef DUALSENSE_FX
+#include "DualSenseFX.h"
+#endif
 
 //TODO: fix eax3 reverb
 
@@ -110,6 +113,44 @@ size_t gPlayerTalkDataSize = 0;
 
 CChannel aChannel[NUM_CHANNELS];
 uint8 nChannelVolume[NUM_CHANNELS];
+
+#ifdef DUALSENSE_FX
+// DualSenseFX: channels whose sound plays on the controller speaker (SetChannelPadRoute).
+// OpenAL keeps playing them at volume 0, so GetChannelUsedFlag and the game's timing stay as
+// they are; the controller copy gets the volume OpenAL would have had.
+struct tPadChannel
+{
+	uint8 route;          // PAD_ROUTE_*
+	bool8 active;         // mirrored (OpenAL muted)
+	bool8 started;
+	float panWeight;
+	const int16 *pcm;     // the sample in the bank
+	uint32 frames;
+	uint32 freq;
+	uint32 loopCount;     // 0 = loop until stopped
+	uint32 loopStart;     // frames
+	int32 loopEnd;        // frames, -1 = to the end
+	uint32 alVolume;      // what OpenAL would get (0..127)
+};
+static tPadChannel aPadChannel[NUM_CHANNELS];
+#endif
+
+// the volume for OpenAL: 0 while the channel is on the controller, which gets it instead
+static uint32
+PadChannelVolume(uint32 nChannel, uint32 nVolume)
+{
+#ifdef DUALSENSE_FX
+	tPadChannel &p = aPadChannel[nChannel];
+	p.alVolume = nVolume;
+	if ( p.active )
+	{
+		if ( p.started )
+			DualSenseFX::SpeakerSfxGain(nChannel, nVolume / 127.0f * p.panWeight);
+		return 0;
+	}
+#endif
+	return nVolume;
+}
 
 uint32 nStreamLength[TOTAL_STREAMED_SOUNDS];
 ALuint ALStreamSources[MAX_STREAMS][2];
@@ -1179,7 +1220,7 @@ cSampleManager::UpdateEffectsVolume(void)
 			if ( GetChannelUsedFlag(i) )
 			{
 				if ( nChannelVolume[i] != 0 )
-					aChannel[i].SetVolume(m_nEffectsFadeVolume*nChannelVolume[i]*m_nEffectsVolume >> 14);
+					aChannel[i].SetVolume(PadChannelVolume(i, m_nEffectsFadeVolume*nChannelVolume[i]*m_nEffectsVolume >> 14));
 			}
 		}
 	}
@@ -1533,6 +1574,17 @@ cSampleManager::InitialiseChannel(uint32 nChannel, uint32 nSfx, uint8 nBank)
 	ASSERT( nChannel < NUM_CHANNELS );
 	
 	uintptr addr;
+
+#ifdef DUALSENSE_FX
+	{
+		// a new sound on this channel: the controller's copy of the old one stops, and nothing
+		// is mirrored unless this succeeds and SetChannelPadRoute asks for it
+		tPadChannel &p = aPadChannel[nChannel];
+		if ( p.active && p.started )
+			DualSenseFX::SpeakerSfxStop(nChannel);
+		memset(&p, 0, sizeof(p));
+	}
+#endif
 	
 	if ( nSfx < SAMPLEBANK_MAX )
 	{
@@ -1578,6 +1630,16 @@ cSampleManager::InitialiseChannel(uint32 nChannel, uint32 nSfx, uint8 nBank)
 	}
 	
 	aChannel[nChannel].Reset();
+#ifdef DUALSENSE_FX
+	{
+		tPadChannel &p = aPadChannel[nChannel];
+		p.pcm = (const int16 *)addr;
+		p.frames = m_aSamples[nSfx].nSize / sizeof(int16);
+		p.freq = m_aSamples[nSfx].nFrequency;
+		p.loopCount = 1;
+		p.loopEnd = -1;
+	}
+#endif
 	if ( aChannel[nChannel].HasSource() )
 	{	
 		aChannel[nChannel].SetSampleData   ((void*)addr, m_aSamples[nSfx].nSize, m_aSamples[nSfx].nFrequency);
@@ -1607,7 +1669,7 @@ cSampleManager::SetChannelEmittingVolume(uint32 nChannel, uint32 nVolume)
 	}
 
 	// no idea, does this one looks like a bug or it's SetChannelVolume ?
-	aChannel[nChannel].SetVolume(m_nEffectsFadeVolume*nChannelVolume[nChannel]*m_nEffectsVolume >> 14);
+	aChannel[nChannel].SetVolume(PadChannelVolume(nChannel, m_nEffectsFadeVolume*nChannelVolume[nChannel]*m_nEffectsVolume >> 14));
 }
 
 void
@@ -1646,7 +1708,7 @@ cSampleManager::SetChannelVolume(uint32 nChannel, uint32 nVolume)
 				nChannelVolume[nChannel] >>= 2;
 		}
 
-		aChannel[nChannel].SetVolume(m_nEffectsFadeVolume*vol*m_nEffectsVolume >> 14);
+		aChannel[nChannel].SetVolume(PadChannelVolume(nChannel, m_nEffectsFadeVolume*vol*m_nEffectsVolume >> 14));
 	}
 }
 
@@ -1668,6 +1730,9 @@ cSampleManager::SetChannelFrequency(uint32 nChannel, uint32 nFreq)
 	ASSERT( nChannel < NUM_CHANNELS );
 	
 	aChannel[nChannel].SetCurrentFreq(nFreq);
+#ifdef DUALSENSE_FX
+	aPadChannel[nChannel].freq = nFreq;
+#endif
 }
 
 void
@@ -1676,6 +1741,10 @@ cSampleManager::SetChannelLoopPoints(uint32 nChannel, uint32 nLoopStart, int32 n
 	ASSERT( nChannel < NUM_CHANNELS );
 	
 	aChannel[nChannel].SetLoopPoints(nLoopStart / (DIGITALBITS / 8), nLoopEnd / (DIGITALBITS / 8));
+#ifdef DUALSENSE_FX
+	aPadChannel[nChannel].loopStart = nLoopStart / (DIGITALBITS / 8);
+	aPadChannel[nChannel].loopEnd = nLoopEnd < 0 ? -1 : nLoopEnd / (DIGITALBITS / 8);
+#endif
 }
 
 void
@@ -1684,6 +1753,9 @@ cSampleManager::SetChannelLoopCount(uint32 nChannel, uint32 nLoopCount)
 	ASSERT( nChannel < NUM_CHANNELS );
 	
 	aChannel[nChannel].SetLoopCount(nLoopCount);
+#ifdef DUALSENSE_FX
+	aPadChannel[nChannel].loopCount = nLoopCount;
+#endif
 }
 
 bool8
@@ -1699,6 +1771,24 @@ cSampleManager::StartChannel(uint32 nChannel)
 {
 	ASSERT( nChannel < NUM_CHANNELS );
 	
+#ifdef DUALSENSE_FX
+	tPadChannel &p = aPadChannel[nChannel];
+	if ( p.active )
+	{
+		if ( p.loopCount > 1 )
+		{
+			// a set number of repeats: not mirrored, back to OpenAL
+			p.active = FALSE;
+			aChannel[nChannel].SetVolume(p.alVolume);
+		}
+		else
+		{
+			DualSenseFX::SpeakerSfxPlay(nChannel, p.pcm, p.frames, p.freq, p.loopCount == 0, p.loopStart, p.loopEnd,
+			                            p.alVolume / 127.0f * p.panWeight);
+			p.started = TRUE;
+		}
+	}
+#endif
 	aChannel[nChannel].Start();
 }
 
@@ -1707,8 +1797,29 @@ cSampleManager::StopChannel(uint32 nChannel)
 {
 	ASSERT( nChannel < NUM_CHANNELS );
 	
+#ifdef DUALSENSE_FX
+	tPadChannel &p = aPadChannel[nChannel];
+	if ( p.active && p.started )
+		DualSenseFX::SpeakerSfxStop(nChannel);
+	p.active = FALSE;
+	p.started = FALSE;
+#endif
 	aChannel[nChannel].Stop();
 }
+
+#ifdef DUALSENSE_FX
+void
+cSampleManager::SetChannelPadRoute(uint32 nChannel, uint8 nRoute, float fPanWeight)
+{
+	ASSERT( nChannel < NUM_CHANNELS );
+
+	tPadChannel &p = aPadChannel[nChannel];
+	p.route = nRoute;
+	p.panWeight = fPanWeight;
+	p.started = FALSE;
+	p.active = nRoute != PAD_ROUTE_NONE && p.pcm && p.frames > 0 && DualSenseFX::SpeakerSfxAvailable(nRoute);
+}
+#endif
 
 void
 cSampleManager::PreloadStreamedFile(tTrack nFile, uint8 nStream)
@@ -2025,6 +2136,22 @@ cSampleManager::IsStreamPlaying(uint8 nStream)
 void
 cSampleManager::Service(void)
 {
+#ifdef DUALSENSE_FX
+	// the setting went off or the controller went away: back to OpenAL
+	for ( int32 i = 0; i < NUM_CHANNELS; i++ )
+	{
+		tPadChannel &p = aPadChannel[i];
+		if ( p.active && !DualSenseFX::SpeakerSfxAvailable(p.route) )
+		{
+			if ( p.started )
+				DualSenseFX::SpeakerSfxStop(i);
+			p.active = FALSE;
+			p.started = FALSE;
+			if ( GetChannelUsedFlag(i) )
+				aChannel[i].SetVolume(p.alVolume);
+		}
+	}
+#endif
 	for ( int32 i = 0; i < MAX_STREAMS; i++ )
 	{
 		CStream *stream = aStream[i];

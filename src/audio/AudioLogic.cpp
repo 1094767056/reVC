@@ -5201,6 +5201,11 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 						stereo = FALSE;
 				}
 				SET_SOUND_REVERB(TRUE);
+#ifdef DUALSENSE_FX
+				// the player's own reload may play on the DualSense speaker ("Sounds on controller")
+				if (m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] == SOUND_WEAPON_RELOAD && ped->IsPlayer())
+					m_sQueueSample.m_nPadRoute = PAD_ROUTE_SOUNDS;
+#endif
 				AddSampleToRequestedQueue();
 				if (stereo) {
 					m_sQueueSample.m_nPan = 127;
@@ -9053,6 +9058,28 @@ cAudioManager::ProcessFrontEnd()
 
 		sample = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i];
 
+#ifdef DUALSENSE_FX
+		// pickups (the hidden package too) may play on the DualSense speaker ("Sounds on controller")
+		uint8 padRoute = PAD_ROUTE_NONE;
+		switch (sample) {
+		case SOUND_PICKUP_WEAPON_BOUGHT:
+		case SOUND_PICKUP_WEAPON:
+		case SOUND_PICKUP_HEALTH:
+		case SOUND_PICKUP_ADRENALINE:
+		case SOUND_PICKUP_ARMOUR:
+		case SOUND_PICKUP_BONUS:
+		case SOUND_PICKUP_MONEY:
+		case SOUND_PICKUP_HIDDEN_PACKAGE:
+		case SOUND_PICKUP_PACMAN_PILL:
+		case SOUND_PICKUP_PACMAN_PACKAGE:
+		case SOUND_PICKUP_FLOAT_PACKAGE:
+			padRoute = PAD_ROUTE_SOUNDS;
+			break;
+		default:
+			break;
+		}
+#endif
+
 		if (sample == SOUND_FRONTEND_RADIO_TURN_OFF)
 			m_sQueueSample.m_nFrequency = 28509;
 		else if (sample == SOUND_FRONTEND_RADIO_TURN_ON)
@@ -9098,11 +9125,17 @@ cAudioManager::ProcessFrontEnd()
 		}
 		SET_SOUND_REVERB(FALSE);
 		SET_SOUND_REFLECTION(FALSE);
+#ifdef DUALSENSE_FX
+		m_sQueueSample.m_nPadRoute = padRoute;
+#endif
 		AddSampleToRequestedQueue();
 		if (stereo) {
 			m_sQueueSample.m_nSampleIndex++;
 			m_sQueueSample.m_nCounter = iSound++;
 			m_sQueueSample.m_nPan = 127 - m_sQueueSample.m_nPan;
+#ifdef DUALSENSE_FX
+			m_sQueueSample.m_nPadRoute = padRoute;
+#endif
 			AddSampleToRequestedQueue();
 		}
 		if (center) {
@@ -9110,6 +9143,9 @@ cAudioManager::ProcessFrontEnd()
 			m_sQueueSample.m_nCounter = iSound++;
 			m_sQueueSample.m_nPan = 63;
 			m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex);
+#ifdef DUALSENSE_FX
+			m_sQueueSample.m_nPadRoute = padRoute;
+#endif
 			AddSampleToRequestedQueue();
 		}
 	}

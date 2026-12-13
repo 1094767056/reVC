@@ -25,6 +25,11 @@ struct tSample {
 #endif // GTA_PS2
 
 
+#ifdef DUALSENSE_FX
+// sounds that may go to the DualSense speaker (same values as DualSenseFX::SPEAKER_SFX_*)
+enum { PAD_ROUTE_NONE = 0, PAD_ROUTE_SOUNDS = 1, PAD_ROUTE_SCANNER = 2 };
+#endif
+
 enum
 {
 	SFX_BANK_0,
@@ -247,6 +252,13 @@ public:
 	bool8 GetChannelUsedFlag      (uint32 nChannel);
 	void  StartChannel            (uint32 nChannel);
 	void  StopChannel             (uint32 nChannel);
+#if defined(DUALSENSE_FX) && defined(AUDIO_OAL)
+	// DualSenseFX: play this channel's sound on the controller speaker instead (OpenAL keeps it
+	// running muted, so the game's timing is unchanged) when the route's setting is on.
+	// nRoute: PAD_ROUTE_*. fPanWeight: share of a hard-panned stereo half in the mono mix.
+	// Call after InitialiseChannel, before the volume calls and StartChannel.
+	void  SetChannelPadRoute      (uint32 nChannel, uint8 nRoute, float fPanWeight);
+#endif
 	
 	void  PreloadStreamedFile                                    (tTrack nFile, uint8 nStream = 0);
 	void  PauseStream                                        (bool8 nPauseFlag, uint8 nStream = 0);

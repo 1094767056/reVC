@@ -95,5 +95,14 @@ void SpeakerEnd(const void *owner);
 void SpeakerTestTone();                    // 0.5 s beep on the speaker
 void SetSpeakerVolume(float v);            // master speaker gain, 0..2
 
+// The game's own short sounds mirrored on the speaker, mixed on top of the routed stream:
+// pickups, the player's reload, the police radio. id = the game's sound channel (a new play
+// on the same id replaces the old one). pcm: 16-bit mono at 'rate'. With loop, the part
+// [loopStart, loopEnd) (frames; loopEnd -1 = to the end) repeats until SfxStop. Game thread.
+void SfxPlay(int id, const int16_t *pcm, int frames, int rate, bool loop, int loopStart, int loopEnd, float gain);
+void SfxGain(int id, float gain);   // 0..2, follows the game's channel volume
+void SfxStop(int id);               // 5 ms fade-out
+void SfxStopAll();
+
 } // namespace Audio
 } // namespace DualSenseFX

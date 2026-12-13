@@ -571,6 +571,7 @@ DualSenseGame_LoadSettings()
 	ReadIniIfExists("DualSense", "MenuBuzz", &s.menuBuzz);
 	ReadIniIfExists("DualSense", "PickupBuzz", &s.pickupBuzz);
 	ReadIniIfExists("DualSense", "SpeakerPhone", &s.speakerPhone);
+	ReadIniIfExists("DualSense", "PoliceScanner", &s.policeScanner);
 	ReadIniIfExists("DualSense", "RingBuzz", &s.ringBuzz);
 	int32 speakerVol = s.speakerVolume;
 	ReadIniIfExists("DualSense", "SpeakerVolume", &speakerVol);
@@ -641,6 +642,7 @@ DualSenseGame_SaveSettings()
 	StoreIni("DualSense", "MenuBuzz", (int32)s.menuBuzz);
 	StoreIni("DualSense", "PickupBuzz", (int32)s.pickupBuzz);
 	StoreIni("DualSense", "SpeakerPhone", (int32)s.speakerPhone);
+	StoreIni("DualSense", "PoliceScanner", (int32)s.policeScanner);
 	StoreIni("DualSense", "RingBuzz", (int32)s.ringBuzz);
 	StoreIni("DualSense", "SpeakerVolume", (int32)s.speakerVolume);
 	StoreIni("DualSense", "GyroAim", (int32)s.gyroAim);
@@ -691,6 +693,7 @@ DSMenuSwitchFor(int item)
 	case DSM_EFFECTS: return &s.enabled;
 	case DSM_LEDS: return &s.playerLeds;
 	case DSM_PHONE: return &s.speakerPhone;
+	case DSM_SCANNER: return &s.policeScanner;
 	case DSM_TOUCHMAP: return &s.touchpadMap;
 	}
 	return nil;
@@ -756,7 +759,7 @@ DualSenseMenu_Draw(int item, bool *disabled, bool hovering)
 		return TheText.Get(names[Clamp(s.gyroAim, 0, (int)DualSenseFX::GYRO_COUNT - 1)]);
 	}
 	if(item == DSM_ENGINE && !s.haptics) *disabled = true;
-	if(item == DSM_SPEAKER && !s.speakerPhone) *disabled = true;
+	if(item == DSM_SPEAKER && !s.speakerPhone && !s.policeScanner) *disabled = true;
 
 	if(bool *sw = DSMenuSwitchFor(item))
 		return TheText.Get(*sw ? "FEM_ON" : "FEM_OFF");
@@ -796,7 +799,8 @@ DualSenseMenu_Press(int item, int8 action)
 	// a taste of the new setting
 	if(item == DSM_HAPTICS && s.haptics)
 		DualSenseFX::PlayHaptic(DualSenseFX::HC_PICKUP_ITEM, 1.0f, 0.0f);
-	else if((item == DSM_SPEAKER || item == DSM_PHONE) && s.speakerPhone)
+	else if((item == DSM_SPEAKER && (s.speakerPhone || s.policeScanner)) || (item == DSM_PHONE && s.speakerPhone) ||
+	        (item == DSM_SCANNER && s.policeScanner))
 		DualSenseFX::SpeakerTestTone();
 }
 
@@ -938,7 +942,8 @@ DualSenseGame_DebugMenu()
 	DebugMenuAddVarBool8("DualSense", "Damage buzz", &s.damageBuzz, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Menu buzz", &s.menuBuzz, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Pickup / checkpoint buzz", &s.pickupBuzz, DSChanged);
-	DebugMenuAddVarBool8("DualSense", "Phone calls + ringing on pad speaker", &s.speakerPhone, DSChanged);
+	DebugMenuAddVarBool8("DualSense", "Sounds on pad speaker (calls, pickups, reload)", &s.speakerPhone, DSChanged);
+	DebugMenuAddVarBool8("DualSense", "Police scanner on pad speaker", &s.policeScanner, DSChanged);
 	DebugMenuAddVarBool8("DualSense", "Phone ring buzz", &s.ringBuzz, DSChanged);
 	DebugMenuAddVar("DualSense", "Pad speaker volume %", (int32_t*)&s.speakerVolume, DSChanged, 10, 0, 200, nil);
 	static const char *gyroNames[] = { "Off", "Scopes", "On foot" };

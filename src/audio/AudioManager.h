@@ -40,6 +40,9 @@ public:
 	uint8 m_nReflectionDelay;	// Number of frames before reflection could be played. This is calculated internally by AudioManager and shouldn't be set by queued sample
 	bool8 m_bReflections;		// Add sound reflections
 #endif
+#ifdef DUALSENSE_FX
+	uint8 m_nPadRoute;			// PAD_ROUTE_*: may play on the DualSense speaker. Set just before AddSampleToRequestedQueue, which clears it
+#endif
 	uint8 m_nPan;				// Sound panning (0-127). Controls the volume of the playback coming from left and right speaker. Calculated internally unless m_bIs2D==TRUE.
 								// 0 =   L 100%  R 0%
 								// 63 =  L 100%  R 100%

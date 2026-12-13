@@ -271,6 +271,27 @@ static float gSpkEnv = 0.0f, gSpkVibPh = 0.0f;   // audio thread: envelope follo
 static const float RING_VIB_HZ = 170.0f;    // phone-motor feel
 static const float RING_VIB_GAIN = 0.6f;
 
+// Short game sounds (pickups, reload, the police radio) mixed on top of the routed stream.
+// Each mirrors one of the game's sound channels (id). Under gSpkLock. Buffers are made and
+// freed only on the game thread; the audio thread just reads them under the lock.
+struct SfxVoice
+{
+	int id;
+	float *buf;        // mono, 48 kHz
+	int len, pos;
+	int loopStart, loopEnd;   // in buf; used while 'loop'
+	bool loop;
+	bool on;
+	float gain;
+	int fadeLeft;      // > 0: stopping, samples of fade-out left
+};
+static const int MAX_SFX = 12;
+static const int SFX_FADE = RATE / 200;     // 5 ms
+static const int SFX_MAX_LEN = RATE * 12;   // longest sound we take (12 s)
+static SfxVoice gSfx[MAX_SFX];
+static uint32_t gSfxAge[MAX_SFX];
+static uint32_t gSfxClock = 0;
+
 static float
 Noise()
 {
@@ -370,6 +391,24 @@ RenderSpeaker(float *spk, float *vib, int frames)
 				if(++gSpkRead >= SPK_RING) gSpkRead = 0;
 			}
 			gSpkCount -= n;
+		}
+		// game sounds on top (the ringing vibration follows the call only)
+		for(int v = 0; v < MAX_SFX; v++) {
+			SfxVoice &s = gSfx[v];
+			if(!s.on) continue;
+			float g = s.gain * master;
+			for(int i = 0; i < frames; i++) {
+				if(s.pos >= (s.loop ? s.loopEnd : s.len)) {
+					if(!s.loop) { s.on = false; break; }
+					s.pos = s.loopStart;
+				}
+				float x = s.buf[s.pos++] * g;
+				if(s.fadeLeft > 0) {
+					x *= (float)s.fadeLeft / (float)SFX_FADE;
+					if(--s.fadeLeft == 0) { s.on = false; spk[i] += x; break; }
+				}
+				spk[i] += x;
+			}
 		}
 	}
 	int test = gSpkTestLeft.load(std::memory_order_relaxed);
@@ -1563,6 +1602,87 @@ void
 SetSpeakerVolume(float v)
 {
 	gSpkVolume = v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v);
+}
+
+// ---- game sounds on the speaker ----
+
+void
+SfxPlay(int id, const int16_t *pcm, int frames, int rate, bool loop, int loopStart, int loopEnd, float gain)
+{
+	if(!pcm || frames <= 0 || rate <= 0) return;
+	// to 48 kHz, linear (these are 22-32 kHz effects for a small speaker)
+	double step = (double)rate / RATE;
+	int len = (int)((double)frames / step);
+	if(len > SFX_MAX_LEN) len = SFX_MAX_LEN;
+	if(len < 1) return;
+	float *buf = new float[len];
+	for(int i = 0; i < len; i++) {
+		double p = i * step;
+		int a = (int)p;
+		float f = (float)(p - a);
+		float x0 = pcm[a] * (1.0f / 32768.0f);
+		float x1 = a + 1 < frames ? pcm[a + 1] * (1.0f / 32768.0f) : x0;
+		buf[i] = x0 + (x1 - x0) * f;
+	}
+	int ls = 0, le = len;
+	if(loop) {
+		ls = (int)(loopStart / step);
+		le = loopEnd < 0 ? len : (int)(loopEnd / step);
+		if(le > len) le = len;
+		if(ls < 0 || ls >= le) { ls = 0; le = len; }
+	}
+	float *old = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(gSpkLock);
+		// same channel again, else a free voice, else the oldest one
+		int slot = -1;
+		for(int v = 0; v < MAX_SFX && slot < 0; v++)
+			if(gSfx[v].buf && gSfx[v].id == id) slot = v;
+		for(int v = 0; v < MAX_SFX && slot < 0; v++)
+			if(!gSfx[v].on) slot = v;
+		if(slot < 0) {
+			slot = 0;
+			for(int v = 1; v < MAX_SFX; v++)
+				if(gSfxAge[v] < gSfxAge[slot]) slot = v;
+		}
+		SfxVoice &s = gSfx[slot];
+		old = s.buf;
+		s.id = id;
+		s.buf = buf;
+		s.len = len;
+		s.pos = 0;
+		s.loop = loop;
+		s.loopStart = ls;
+		s.loopEnd = le;
+		s.gain = gain < 0.0f ? 0.0f : gain > 2.0f ? 2.0f : gain;
+		s.fadeLeft = 0;
+		s.on = true;
+		gSfxAge[slot] = ++gSfxClock;
+	}
+	delete[] old;
+}
+
+void
+SfxGain(int id, float gain)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	for(int v = 0; v < MAX_SFX; v++)
+		if(gSfx[v].on && gSfx[v].id == id) gSfx[v].gain = gain < 0.0f ? 0.0f : gain > 2.0f ? 2.0f : gain;
+}
+
+void
+SfxStop(int id)
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	for(int v = 0; v < MAX_SFX; v++)
+		if(gSfx[v].on && gSfx[v].id == id && gSfx[v].fadeLeft == 0) gSfx[v].fadeLeft = SFX_FADE;
+}
+
+void
+SfxStopAll()
+{
+	std::lock_guard<std::mutex> lock(gSpkLock);
+	for(int v = 0; v < MAX_SFX; v++) gSfx[v].on = false;
 }
 
 #ifdef DUALSENSE_AUDIO_SELFTEST

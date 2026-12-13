@@ -113,6 +113,9 @@ cAudioManager::DoPoliceRadioCrackle()
 	m_sQueueSample.m_nPan = 63;
 	m_sQueueSample.m_nFramesToPlay = 3;
 	SET_SOUND_REFLECTION(FALSE);
+#ifdef DUALSENSE_FX
+	m_sQueueSample.m_nPadRoute = PAD_ROUTE_SCANNER;   // the radio's crackle goes with the radio
+#endif
 	AddSampleToRequestedQueue();
 }
 
@@ -228,6 +231,9 @@ cAudioManager::ServicePoliceRadioChannel(uint8 wantedLevel)
 				if (!processed) cWait = 30;
 			} else {
 				SampleManager.InitialiseChannel(CHANNEL_POLICE_RADIO, sample, SFX_BANK_0);
+#if defined(DUALSENSE_FX) && defined(AUDIO_OAL)
+				SampleManager.SetChannelPadRoute(CHANNEL_POLICE_RADIO, PAD_ROUTE_SCANNER, 1.0f);   // "Police scanner"
+#endif
 				switch (sample) {
 				case SFX_POLICE_RADIO_MESSAGE_NOISE_1:
 					freq = m_anRandomTable[4] % 2000 + 10025;
