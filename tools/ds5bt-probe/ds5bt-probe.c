@@ -10,8 +10,10 @@
  * Bluetooth haptics format (after SAxense by Sdore/egormanga, MPL-2.0, 2025):
  *   report 0x32, 142 bytes on the wire: id, tag/seq, sub-packets, zero padding, CRC-32
  *   sub-packet header: id (6 bits) | unknown (1 bit) | "sized" (1 bit), then a length byte
- *   0x11, 7 bytes: { 0xFE, 0, 0, 0, 0, 0xFF, counter }  (counter +1 per report)
- *   0x12, 64 bytes: haptics samples, unsigned 8-bit, stereo interleaved, 3000 Hz (32 frames)
+ *   0x11, 4 bytes: { 0x66, 48, 48, counter }  (flags, audio buffer length twice, frame counter)
+ *   0x12, 64 bytes: haptics samples, SIGNED 8-bit, stereo interleaved, 3000 Hz (32 frames)
+ *   (layout from DS5Dongle by awalol; the first version used SAxense's unsigned samples, which
+ *   the pad reads as signed: harsh)
  *   one report every 64 / (3000 * 2) s = 10.667 ms
  *   CRC-32 (reflected, 0xEDB88320) over the byte 0xA2 followed by bytes 0..137, little endian at 138
  *
@@ -146,9 +148,9 @@ main(int argc, char **argv)
 		memset(rep, 0, sizeof(rep));
 		rep[0] = REPORT_ID;
 		rep[1] = countSeq ? (uint8_t)(seq << 4) : 0;          /* tag 0 (low nibble), seq (high nibble) */
-		rep[2] = 0x11 | 0x80; rep[3] = 7;                     /* packet 0x11, sized, 7 bytes */
-		rep[4] = 0xFE; rep[9] = 0xFF; rep[10] = counter;
-		rep[11] = 0x12 | 0x80; rep[12] = 64;                  /* packet 0x12, sized, 64 bytes */
+		rep[2] = 0x11 | 0x80; rep[3] = 4;                     /* packet 0x11, sized, 4 bytes */
+		rep[4] = 0x66; rep[5] = 48; rep[6] = 48; rep[7] = counter;
+		rep[8] = 0x12 | 0x80; rep[9] = 64;                    /* packet 0x12, sized, 64 bytes */
 		for(int f = 0; f < FRAMES; f++) {
 			float l, r;
 			int which = 0;
@@ -158,8 +160,8 @@ main(int argc, char **argv)
 				printf("  now: %s\n", phases[which].name);
 				fflush(stdout);
 			}
-			rep[13 + 2 * f] = (uint8_t)SDL_clamp((int)lrintf(128.0f + 127.0f * l), 0, 255);
-			rep[14 + 2 * f] = (uint8_t)SDL_clamp((int)lrintf(128.0f + 127.0f * r), 0, 255);
+			rep[10 + 2 * f] = (uint8_t)(int8_t)SDL_clamp((int)lrintf(127.0f * l), -128, 127);
+			rep[11 + 2 * f] = (uint8_t)(int8_t)SDL_clamp((int)lrintf(127.0f * r), -128, 127);
 		}
 		uint32_t crc = crc32_ds(rep, CRC_AT);
 		rep[CRC_AT] = crc & 0xFF; rep[CRC_AT + 1] = (crc >> 8) & 0xFF;

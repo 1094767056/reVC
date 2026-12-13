@@ -516,8 +516,9 @@ DefaultSettings()
 	s.gyroInvertY = false;
 	s.touchpadMap = true;
 	s.padInput = PADINPUT_AUTO;
-	s.btHapticsLevel = 50;   // first hardware test: full scale over Bluetooth was far stronger than USB
-	s.btPacketByte = 0xFF;
+	s.btHapticsLevel = 100;  // same as USB (with signed samples; see DualSenseAudio)
+	s.btBufferLength = 48;
+	s.btTwoFrames = true;
 	s.ledProbe = -1;
 	s.testWeapon = 0;
 	s.hidRelease = HID_RELEASE_ZERO_BOTH;
@@ -1964,7 +1965,7 @@ SettingsChanged()
 	gSettings.gyroSensitivity = ClampI(gSettings.gyroSensitivity, 10, 400);
 	gSettings.padInput = ClampI(gSettings.padInput, 0, PADINPUT_COUNT - 1);
 	gSettings.btHapticsLevel = ClampI(gSettings.btHapticsLevel, 0, 200);
-	gSettings.btPacketByte = ClampI(gSettings.btPacketByte, 0, 255);
+	gSettings.btBufferLength = ClampI(gSettings.btBufferLength, 16, 128);
 	gSettings.speakerHidVolume = ClampI(gSettings.speakerHidVolume, 0, 255);
 	gSettings.speakerPath = ClampI(gSettings.speakerPath, 0, SPEAKER_PATH_COUNT - 1);
 	gSpeakerCfgPending = true;
@@ -2321,7 +2322,8 @@ UpdateAudio(uint32_t t)
 	}
 	Audio::SetVolume((float)gSettings.hapticsVolume / 100.0f);
 	Audio::SetBluetoothLevel((float)gSettings.btHapticsLevel / 100.0f);
-	Audio::SetBluetoothPacketByte(gSettings.btPacketByte);
+	Audio::SetBluetoothBufferLength(gSettings.btBufferLength);
+	Audio::SetBluetoothTwoFrames(gSettings.btTwoFrames);
 	Audio::SetSpeakerVolume((float)gSettings.speakerVolume / 100.0f);
 	if(Audio::IsOpen()) {
 		if(t >= gNextAudioCheckMs) {

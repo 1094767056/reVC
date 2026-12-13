@@ -726,13 +726,17 @@ OpenBest()
 // Bluetooth output: haptics reports 0x32 through a second HID handle
 // =====================================================================
 //
-// Format (after SAxense by Sdore, MPL-2.0; confirmed on hardware with tools/ds5bt-probe):
-//   report 0x32, 142 bytes on the wire: id, tag/seq, sub-packets, zero padding, CRC-32
-//   sub-packet header: id (6 bits) | unknown (1 bit) | "sized" (1 bit), then a length byte
-//   0x11, 7 bytes: { 0xFE, 0, 0, 0, 0, 0xFF, counter }   (counter +1 per report)
-//   0x12, 64 bytes: haptics, unsigned 8-bit, stereo interleaved, 3000 Hz (32 frames)
-//   one report every 32 / 3000 s = 10.667 ms
+// Format, as in DS5Dongle by awalol (MPL-2.0/MIT, src/audio.cpp "haptics only"), which first
+// came from SAxense by Sdore:
+//   report 0x32, 142 bytes on the wire: id, seq << 4, sub-packets, zero padding, CRC-32
+//   sub-packet header: id (6 bits) | "two frames" (bit 6) | "sized" (bit 7), then a length byte
+//   0x11, 4 bytes: flags 0x66, audio buffer length (48), the same again, frame counter
+//     (the flags tell which value bytes follow; bit 6 takes no byte)
+//   0x12: haptics, SIGNED 8-bit, stereo interleaved, 3000 Hz; 64 bytes (32 frames) per frame,
+//     one or two frames per report (bit 6 set = two, the length byte stays 64)
 //   CRC-32 (reflected, 0xEDB88320) over 0xA2 then bytes 0..137, little endian at 138
+// The first version sent unsigned samples centred on 128 (from SAxense's PipeWire setup): the
+// pad read them as signed, so every zero crossing jumped full scale ("hard", audible).
 
 struct HidInfo3   // SDL3's SDL_hid_device_info
 {
@@ -779,8 +783,9 @@ static std::atomic<bool> gBtFailed(false);
 static float gBtFir[BT_TAPS];
 static float gBtHist[2][BT_TAPS - 1 + BT_IN_FRAMES];   // per actuator: filter history + this block
 static uint32_t gBtCrcTable[256];
-static std::atomic<float> gBtLevel(0.5f);
-static std::atomic<int> gBtPacketByte(0xFF);
+static std::atomic<float> gBtLevel(1.0f);
+static std::atomic<int> gBtBufferLength(48);   // the pad's audio buffer length (DS5Dongle default 48, 16..128)
+static std::atomic<bool> gBtTwoFrames(true);   // two frames per report (DS5Dongle's default): half the reports
 
 static void
 BtInitTables()
@@ -816,13 +821,14 @@ BtCrc(const uint8_t *data, int len)
 static uint8_t
 BtSample(float x)
 {
-	int v = (int)lrintf(128.0f + 127.0f * x);
-	return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+	int v = (int)lrintf(127.0f * x);
+	return (uint8_t)(int8_t)(v < -128 ? -128 : v > 127 ? 127 : v);   // signed 8-bit
 }
 
-// One report's worth: render 512 frames, keep the actuator channels, low-pass + take every 16th.
+// One 3 kHz frame (32 stereo samples = 64 bytes): render 512 frames of the mixer, keep the
+// actuator channels, low-pass + take every 16th.
 static void
-BtBuildReport(uint8_t *rep, uint8_t counter)
+BtBuildFrame(uint8_t *out)
 {
 	const int H = BT_TAPS - 1;
 	float buf[BLOCK_FRAMES * CHANNELS];
@@ -835,12 +841,6 @@ BtBuildReport(uint8_t *rep, uint8_t counter)
 		}
 		done += n;
 	}
-	memset(rep, 0, BT_REPORT_LEN);
-	rep[0] = 0x32;
-	rep[1] = 0;                                  // tag 0, seq 0 (as in the probe)
-	rep[2] = 0x11 | 0x80; rep[3] = 7;            // packet 0x11, sized, 7 bytes
-	rep[4] = 0xFE; rep[9] = (uint8_t)gBtPacketByte.load(std::memory_order_relaxed); rep[10] = counter;
-	rep[11] = 0x12 | 0x80; rep[12] = 64;         // packet 0x12, sized, 64 bytes of samples
 	const float level = gBtLevel.load(std::memory_order_relaxed);
 	for(int f = 0; f < BT_FRAMES; f++) {
 		int end = H + (f + 1) * BT_DECIM - 1;   // newest input sample for this output
@@ -851,11 +851,28 @@ BtBuildReport(uint8_t *rep, uint8_t counter)
 			for(int k = 0; k < BT_TAPS; k++) a += gBtFir[k] * x[k];
 			acc[ch] = a * level;
 		}
-		rep[13 + 2 * f] = BtSample(acc[0]);      // left actuator
-		rep[14 + 2 * f] = BtSample(acc[1]);      // right actuator
+		out[2 * f] = BtSample(acc[0]);       // left actuator
+		out[2 * f + 1] = BtSample(acc[1]);   // right actuator
 	}
 	// keep the last H input samples as history for the next block
 	for(int ch = 0; ch < 2; ch++) memmove(gBtHist[ch], &gBtHist[ch][BT_IN_FRAMES], H * sizeof(float));
+}
+
+// A haptics-only report with 1 or 2 frames. counter counts frames, seq counts reports.
+static void
+BtBuildReport(uint8_t *rep, uint8_t seq, uint8_t counter, int frames)
+{
+	memset(rep, 0, BT_REPORT_LEN);
+	const uint8_t bufLen = (uint8_t)gBtBufferLength.load(std::memory_order_relaxed);
+	rep[0] = 0x32;
+	rep[1] = (uint8_t)((seq & 0x0F) << 4);
+	rep[2] = 0x11 | 0x80; rep[3] = 4;            // packet 0x11, sized, 4 bytes
+	rep[4] = 0x66;                               // flags: two buffer-length bytes + counter (no mic)
+	rep[5] = bufLen; rep[6] = bufLen;
+	rep[7] = counter;
+	rep[8] = 0x12 | (frames == 2 ? 0x40 : 0) | 0x80;   // packet 0x12, sized, maybe two frames
+	rep[9] = 2 * BT_FRAMES;                      // 64: one frame's bytes even with two frames
+	for(int i = 0; i < frames; i++) BtBuildFrame(rep + 10 + i * 2 * BT_FRAMES);
 	uint32_t crc = BtCrc(rep, BT_REPORT_LEN - 4);
 	rep[BT_REPORT_LEN - 4] = crc & 0xFF;
 	rep[BT_REPORT_LEN - 3] = (crc >> 8) & 0xFF;
@@ -867,13 +884,16 @@ static void
 BtThreadFn()
 {
 	using clock = std::chrono::steady_clock;
-	const auto period = std::chrono::nanoseconds(1000000000LL * BT_FRAMES / BT_RATE);
+	const auto frameTime = std::chrono::nanoseconds(1000000000LL * BT_FRAMES / BT_RATE);
 	auto next = clock::now();
 	uint8_t rep[BT_REPORT_LEN];
-	uint8_t counter = 0;
+	uint8_t counter = 0, seq = 0;
 	int fails = 0;
 	while(gBtRun.load()) {
-		BtBuildReport(rep, counter++);
+		int frames = gBtTwoFrames.load(std::memory_order_relaxed) ? 2 : 1;
+		const auto period = frameTime * frames;
+		BtBuildReport(rep, seq++, counter, frames);
+		counter += (uint8_t)frames;
 		if(HidWrite(gBtDev, rep, BT_REPORT_LEN) < 0) {
 			if(++fails >= BT_MAX_FAILS) {
 				gBtFailed = true;   // the pad went away; CheckAlive() closes us
@@ -998,12 +1018,13 @@ TryOpenBluetooth(const char *serial)
 		atexit(CloseBluetoothAtExit);   // any exit path: stop the sender before SDL goes away
 	}
 	gWarnedMissing = false;
-	DALOG("haptics: using %s, a report every %.2f ms", gDeviceName, 1000.0 * BT_FRAMES / BT_RATE);
+	DALOG("haptics: using %s, %s", gDeviceName, gBtTwoFrames.load() ? "two frames per report (every 21.3 ms)" : "one frame per report (every 10.7 ms)");
 	return true;
 }
 
 void SetBluetoothLevel(float v) { gBtLevel = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
-void SetBluetoothPacketByte(int v) { gBtPacketByte = v < 0 ? 0 : v > 255 ? 255 : v; }
+void SetBluetoothBufferLength(int v) { gBtBufferLength = v < 16 ? 16 : v > 128 ? 128 : v; }
+void SetBluetoothTwoFrames(bool on) { gBtTwoFrames = on; }
 
 bool
 IsBluetooth()

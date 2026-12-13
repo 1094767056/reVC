@@ -85,7 +85,7 @@ rumble automatically.
 
 - **Over Bluetooth** the same effects are sent in the controller's Bluetooth haptics
   format (3 kHz, 8-bit, the format the PS5 uses). Smooth effects feel like USB, sharp ones
-  a bit harder. "Bluetooth haptics level %" in the debug menu sets their strength.
+  a bit harder. "Bluetooth haptics level %" in the debug menu sets their strength (100 % = as on USB).
 - **Gunshots:** a per-weapon "kick" waveform, panned toward the hand that fired.
   Automatic weapons keep a light buzz under the individual shots.
 - **Fighting:** punches, kicks and melee weapons, with strength that follows the
@@ -318,7 +318,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
   `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,
   `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
-  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsLevel`
+  `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsGain`
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
   `L3Sprint`, `SprintToggle`, `AutoAim`, `AutoAimSkipCops`, `SirenDoubleClick`,
   `CamAutoFollow`, `CamFollowDelay`, `CamFollowSpeed`, `AnalogPedals`,
