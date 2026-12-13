@@ -23,6 +23,9 @@ void *SdlSym(const char *name);
 int SdlMajor();                       // 3, 2, or 0 = not loaded
 void SdlSetHint(const char *k, const char *v);
 const char *SdlError();
+void *LibOpen(const char *name);              // dlopen / LoadLibrary (also used for libopus)
+void *LibSym(void *lib, const char *name);
+void LibClose(void *lib);
 }
 
 namespace Audio
@@ -43,10 +46,12 @@ struct Shape
 
 bool TryOpen();                // find + open the device (inits SDL audio on first use); false if none
 // Bluetooth: no sound card there. Open a second HID handle to the pad (SDL3's HID API) and
-// send the haptics channels as Bluetooth haptics reports (0x32: 3 kHz, 8-bit stereo).
+// send the haptics channels as Bluetooth haptics reports (0x32: 3 kHz, 8-bit stereo). With
+// libopus (loaded at runtime) the speaker channel goes along as Opus (reports 0x36 / 0x39).
 // serial: the pad's serial (SDL_GetGamepadSerial) to pick the right controller, or null.
 bool TryOpenBluetooth(const char *serial);
-bool IsBluetooth();            // open, and it's the Bluetooth output (no speaker there)
+bool IsBluetooth();            // open, and it's the Bluetooth output
+bool BluetoothSpeakerReady();  // Bluetooth, and the speaker audio is being sent (needs libopus)
 void Close();
 bool IsOpen();
 bool CheckAlive();             // false if the open device went away (it is closed then)
@@ -58,6 +63,7 @@ int DeviceChannels();
 
 void SetVolume(float v);              // master haptics gain, 0..2
 void SetBluetoothLevel(float v);      // extra gain for the Bluetooth output, 0..2 (1 = same as USB)
+void SetBluetoothSpeaker(bool on, bool headset);  // send the speaker over Bluetooth; headset = to the jack
 void SetBluetoothBufferLength(int v); // debug: the pad's audio buffer length sent over Bluetooth (16..128, 48)
 void SetBluetoothTwoFrames(bool on);  // debug: two 10.7 ms frames per Bluetooth report (default) or one
 void SetRumble(float low, float high); // motor emulation, 0..1 each (0 = off)

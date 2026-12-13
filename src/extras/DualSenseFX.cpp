@@ -348,6 +348,17 @@ SetHint(const char *k, const char *v)
 namespace detail
 {
 void *SdlSym(const char *name) { return sdl::lib ? sdl::Sym(name) : nullptr; }
+void *LibOpen(const char *name) { return sdl::OpenLib(name); }
+void LibClose(void *lib) { if(lib) sdl::CloseLib(lib); }
+void *
+LibSym(void *lib, const char *name)
+{
+#ifdef _WIN32
+	return (void *)GetProcAddress((HMODULE)lib, name);
+#else
+	return dlsym(lib, name);
+#endif
+}
 int SdlMajor() { return sdl::major; }
 void SdlSetHint(const char *k, const char *v) { sdl::SetHint(k, v); }
 const char *SdlError() { return sdl::GetError ? sdl::GetError() : "?"; }
@@ -711,7 +722,8 @@ PlayHaptic(int cue, float strength, float pan)
 
 // --- Phase 4b: controller speaker (forwarded to DualSenseAudio) ---
 // the speaker is a USB-audio channel; the Bluetooth haptics output has no speaker
-bool SpeakerAvailable() { return HapticsLive() && gSettings.speakerPhone && !Audio::IsBluetooth(); }
+// over Bluetooth only while the speaker audio is really going out (libopus found, encoder fine)
+bool SpeakerAvailable() { return HapticsLive() && gSettings.speakerPhone && (!Audio::IsBluetooth() || Audio::BluetoothSpeakerReady()); }
 uint32_t SpeakerBegin(const void *owner) { return Audio::SpeakerBegin(owner); }
 uint32_t SpeakerFlush(const void *owner) { return Audio::SpeakerFlush(owner); }
 void SpeakerFeed(const void *owner, uint32_t gen, const int16_t *left, const int16_t *right, int frames, int rate)
@@ -2324,6 +2336,8 @@ UpdateAudio(uint32_t t)
 	Audio::SetBluetoothLevel((float)gSettings.btHapticsLevel / 100.0f);
 	Audio::SetBluetoothBufferLength(gSettings.btBufferLength);
 	Audio::SetBluetoothTwoFrames(gSettings.btTwoFrames);
+	Audio::SetBluetoothSpeaker(gSettings.speakerPhone != 0,
+	                           gSettings.speakerPath == SPEAKER_PATH_HEADPHONES || gSettings.speakerPath == SPEAKER_PATH_MONO_HP);
 	Audio::SetSpeakerVolume((float)gSettings.speakerVolume / 100.0f);
 	if(Audio::IsOpen()) {
 		if(t >= gNextAudioCheckMs) {

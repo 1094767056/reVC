@@ -737,6 +737,22 @@ OpenBest()
 //   CRC-32 (reflected, 0xEDB88320) over 0xA2 then bytes 0..137, little endian at 138
 // The first version sent unsigned samples centred on 128 (from SAxense's PipeWire setup): the
 // pad read them as signed, so every zero crossing jumped full scale ("hard", audible).
+//
+// With the speaker (DS5Dongle's audio_send_single / audio_send_double), the report carries one
+// Opus frame per haptics frame:
+//   0x36, 398 bytes, one frame of each:
+//     0x11, 7 bytes: flags 0xFE, buffer length x5, frame counter (before counting this report)
+//     0x12 at byte 11: haptics, 64 bytes
+//     0x13 (speaker) or 0x16 (headset jack) at byte 77, length 200: one Opus frame
+//   0x39, 547 bytes, two frames of each:
+//     0x11, 6 bytes: flags 0x7E, buffer length x4, frame counter (AFTER adding this report's 2)
+//     0x12 | two frames at byte 10: haptics, 2 x 64 bytes
+//     0x13/0x16 | two frames at byte 140, length byte 200: 2 x 200 bytes Opus
+//   CRC as above, over 0xA2 + all bytes but the last 4, stored in the last 4.
+// Opus: CELT only, 48 kHz stereo, 10 ms (480 frames), CBR 160 kbit/s (= exactly 200 bytes),
+// complexity 0. A haptics frame is 512 frames at 48 kHz (10.67 ms), and the pad plays one Opus
+// frame per haptics frame, so DS5Dongle squeezes each 512-frame block into 480 before encoding
+// ("resample 512 frames to 480 to fix the noise"). We do the same.
 
 struct HidInfo3   // SDL3's SDL_hid_device_info
 {
@@ -771,8 +787,13 @@ static const int BT_RATE = 3000;
 static const int BT_FRAMES = 32;                       // per report
 static const int BT_DECIM = RATE / BT_RATE;            // 16
 static const int BT_IN_FRAMES = BT_FRAMES * BT_DECIM;  // 512 frames at 48 kHz per report
-static const int BT_REPORT_LEN = 142;
-static const int BT_TAPS = 255;                        // decimation low-pass, odd length
+static const int BT_REPORT_LEN = 142;                  // 0x32, haptics only
+static const int BT_REPORT_LEN_SPK1 = 398;             // 0x36, one haptics + one speaker frame
+static const int BT_REPORT_LEN_SPK2 = 547;             // 0x39, two of each
+static const int BT_REPORT_MAX = BT_REPORT_LEN_SPK2;
+static const int BT_OPUS_BYTES = 200;                  // one speaker frame: 160 kbit/s CBR, 10 ms
+static const int BT_OPUS_FRAMES = 480;                 // 10 ms at 48 kHz
+static const int BT_TAPS = 255;                       // decimation low-pass, odd length
 static const int BT_MAX_FAILS = 50;                    // ~0.5 s of failed writes = gone
 static const double BT_PI = 3.14159265358979323846;    // (M_PI isn't standard: MSVC)
 
@@ -786,6 +807,147 @@ static uint32_t gBtCrcTable[256];
 static std::atomic<float> gBtLevel(1.0f);
 static std::atomic<int> gBtBufferLength(48);   // the pad's audio buffer length (DS5Dongle default 48, 16..128)
 static std::atomic<bool> gBtTwoFrames(true);   // two frames per report (DS5Dongle's default): half the reports
+
+// ---- Bluetooth speaker: libopus, loaded at runtime like SDL ----
+// Only the encoder is used. The constants are libopus's own (opus_defines.h).
+static const int OPUS_OK_ = 0;
+static const int OPUS_APP_RESTRICTED_LOWDELAY = 2051;
+static const int OPUS_APP_RESTRICTED_CELT = 2053;      // libopus 1.6+; older ones refuse it
+static const int OPUS_SET_BITRATE_REQ = 4002;
+static const int OPUS_SET_VBR_REQ = 4006;
+static const int OPUS_SET_COMPLEXITY_REQ = 4010;
+static const int OPUS_RESET_STATE_REQ = 4028;
+static const int OPUS_SET_EXPERT_FRAME_DURATION_REQ = 4040;
+static const int OPUS_FRAMESIZE_10_MS_ = 5003;
+typedef void *(*PFN_opus_encoder_create)(int32_t fs, int channels, int application, int *error);
+typedef int (*PFN_opus_encoder_ctl)(void *st, int request, ...);
+typedef int32_t (*PFN_opus_encode_float)(void *st, const float *pcm, int frames, unsigned char *data, int32_t maxBytes);
+typedef void (*PFN_opus_encoder_destroy)(void *st);
+typedef const char *(*PFN_opus_get_version_string)(void);
+static PFN_opus_encoder_create OpusEncoderCreate;
+static PFN_opus_encoder_ctl OpusEncoderCtl;
+static PFN_opus_encode_float OpusEncodeFloat;
+static PFN_opus_encoder_destroy OpusEncoderDestroy;
+static void *gOpusLib = nullptr;
+static bool gOpusTried = false;
+
+static void *gOpusEnc = nullptr;                       // sender thread only (created/destroyed around it)
+static std::atomic<bool> gBtSpeakerWanted(true);       // "phone calls on controller" setting
+static std::atomic<bool> gBtSpeakerHeadset(false);     // send as headset-jack audio (0x16) instead of speaker (0x13)
+static std::atomic<bool> gBtSpeakerOk(false);          // the sender is sending speaker reports
+static float gBtSpk[BT_IN_FRAMES];                     // this frame's speaker samples (48 kHz mono)
+static float gBtSpkHist[3];                            // the previous frame's last 3 samples (resampler)
+
+// Finds libopus. REVC_OPUS_LIB=/path/to/libopus overrides. False = no Bluetooth speaker.
+static bool
+LoadOpus()
+{
+	if(gOpusLib) return true;
+	if(gOpusTried) return false;
+	gOpusTried = true;
+	static const char *const names[] = {
+#if defined(_WIN32)
+		"opus.dll", "libopus-0.dll",
+#elif defined(__APPLE__)
+		"@executable_path/../Frameworks/libopus.0.dylib",   // bundled in reVC.app
+		"libopus.0.dylib", "/opt/homebrew/lib/libopus.0.dylib", "/usr/local/lib/libopus.0.dylib",
+#else
+		"libopus.so.0", "libopus.so",
+#endif
+	};
+	const char *env = getenv("REVC_OPUS_LIB");
+	const char *used = nullptr;
+	if(env && *env) {
+		gOpusLib = detail::LibOpen(env);
+		if(gOpusLib) used = env;
+		else DALOG("speaker: REVC_OPUS_LIB=%s could not be loaded, trying the usual names", env);
+	}
+	for(size_t i = 0; !gOpusLib && i < sizeof(names) / sizeof(names[0]); i++) {
+		gOpusLib = detail::LibOpen(names[i]);
+		if(gOpusLib) used = names[i];
+	}
+	if(!gOpusLib) {
+		DALOG("speaker: libopus not found, so the speaker stays off on Bluetooth (calls play on your "
+		      "speakers). Install libopus (Linux: package libopus0; macOS: brew install opus) or set REVC_OPUS_LIB.");
+		return false;
+	}
+	OpusEncoderCreate = (PFN_opus_encoder_create)detail::LibSym(gOpusLib, "opus_encoder_create");
+	OpusEncoderCtl = (PFN_opus_encoder_ctl)detail::LibSym(gOpusLib, "opus_encoder_ctl");
+	OpusEncodeFloat = (PFN_opus_encode_float)detail::LibSym(gOpusLib, "opus_encode_float");
+	OpusEncoderDestroy = (PFN_opus_encoder_destroy)detail::LibSym(gOpusLib, "opus_encoder_destroy");
+	PFN_opus_get_version_string version = (PFN_opus_get_version_string)detail::LibSym(gOpusLib, "opus_get_version_string");
+	if(!OpusEncoderCreate || !OpusEncoderCtl || !OpusEncodeFloat || !OpusEncoderDestroy) {
+		DALOG("speaker: %s has no Opus encoder functions; the speaker stays off on Bluetooth.", used);
+		detail::LibClose(gOpusLib);
+		gOpusLib = nullptr;
+		return false;
+	}
+	DALOG("speaker: loaded %s (%s)", used, version ? version() : "libopus");
+	return true;
+}
+
+// DS5Dongle's encoder: CELT only, 48 kHz stereo, 10 ms frames, CBR 160 kbit/s, complexity 0.
+static void *
+CreateOpusEncoder()
+{
+	int err = 0;
+	void *enc = OpusEncoderCreate(48000, 2, OPUS_APP_RESTRICTED_CELT, &err);
+	const char *mode = "CELT";
+	if(!enc || err != OPUS_OK_) {   // libopus before 1.6: its CELT-only mode is "restricted low delay"
+		enc = OpusEncoderCreate(48000, 2, OPUS_APP_RESTRICTED_LOWDELAY, &err);
+		mode = "CELT, low delay";
+	}
+	if(!enc || err != OPUS_OK_) {
+		DALOG("speaker: can't create the Opus encoder (error %d); the speaker stays off on Bluetooth.", err);
+		return nullptr;
+	}
+	bool ok = OpusEncoderCtl(enc, OPUS_SET_EXPERT_FRAME_DURATION_REQ, (int32_t)OPUS_FRAMESIZE_10_MS_) == OPUS_OK_ &&
+	          OpusEncoderCtl(enc, OPUS_SET_BITRATE_REQ, (int32_t)(BT_OPUS_BYTES * 8 * 100)) == OPUS_OK_ &&
+	          OpusEncoderCtl(enc, OPUS_SET_VBR_REQ, (int32_t)0) == OPUS_OK_ &&
+	          OpusEncoderCtl(enc, OPUS_SET_COMPLEXITY_REQ, (int32_t)0) == OPUS_OK_;
+	if(!ok) {
+		DALOG("speaker: the Opus encoder refused the DualSense settings; the speaker stays off on Bluetooth.");
+		OpusEncoderDestroy(enc);
+		return nullptr;
+	}
+	DALOG("speaker: Opus encoder ready (%s, 48 kHz stereo, 10 ms, %d kbit/s CBR)", mode, BT_OPUS_BYTES * 8 * 100 / 1000);
+	return enc;
+}
+
+// 512 speaker samples (one haptics frame, 10.67 ms) -> 480 (one 10 ms Opus frame), stereo L = R.
+// Cubic Hermite, two samples late so every point it needs is already here.
+static void
+BtSqueezeSpeaker(float *out /* 480 x 2 */)
+{
+	float y[3 + BT_IN_FRAMES];
+	y[0] = gBtSpkHist[0]; y[1] = gBtSpkHist[1]; y[2] = gBtSpkHist[2];
+	memcpy(y + 3, gBtSpk, sizeof(gBtSpk));
+	for(int k = 0; k < BT_OPUS_FRAMES; k++) {
+		int num = k * BT_IN_FRAMES;                 // position = k * 512 / 480, in y: + 1
+		int i = num / BT_OPUS_FRAMES + 1;
+		float t = (float)(num % BT_OPUS_FRAMES) / (float)BT_OPUS_FRAMES;
+		float p0 = y[i - 1], p1 = y[i], p2 = y[i + 1], p3 = y[i + 2];
+		float a = -0.5f * p0 + 1.5f * p1 - 1.5f * p2 + 0.5f * p3;
+		float b = p0 - 2.5f * p1 + 2.0f * p2 - 0.5f * p3;
+		float c = -0.5f * p0 + 0.5f * p2;
+		float v = ((a * t + b) * t + c) * t + p1;
+		v = v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+		out[2 * k] = out[2 * k + 1] = v;
+	}
+	memcpy(gBtSpkHist, &gBtSpk[BT_IN_FRAMES - 3], sizeof(gBtSpkHist));
+}
+
+// This frame's speaker audio as one Opus frame. False on an encoder error.
+static bool
+BtEncodeSpeaker(uint8_t *out /* BT_OPUS_BYTES */)
+{
+	float pcm[BT_OPUS_FRAMES * 2];
+	BtSqueezeSpeaker(pcm);
+	int32_t n = OpusEncodeFloat(gOpusEnc, pcm, BT_OPUS_FRAMES, out, BT_OPUS_BYTES);
+	if(n <= 0) return false;
+	if(n < BT_OPUS_BYTES) memset(out + n, 0, BT_OPUS_BYTES - n);
+	return true;
+}
 
 static void
 BtInitTables()
@@ -826,7 +988,7 @@ BtSample(float x)
 }
 
 // One 3 kHz frame (32 stereo samples = 64 bytes): render 512 frames of the mixer, keep the
-// actuator channels, low-pass + take every 16th.
+// actuator channels, low-pass + take every 16th. The speaker channel goes to gBtSpk.
 static void
 BtBuildFrame(uint8_t *out)
 {
@@ -836,6 +998,7 @@ BtBuildFrame(uint8_t *out)
 		int n = BT_IN_FRAMES - done < BLOCK_FRAMES ? BT_IN_FRAMES - done : BLOCK_FRAMES;
 		Render(buf, n);
 		for(int i = 0; i < n; i++) {
+			gBtSpk[done + i] = buf[i * CHANNELS + 0];   // speaker (channels 1 and 2 are the same)
 			gBtHist[0][H + done + i] = buf[i * CHANNELS + 2];
 			gBtHist[1][H + done + i] = buf[i * CHANNELS + 3];
 		}
@@ -858,26 +1021,70 @@ BtBuildFrame(uint8_t *out)
 	for(int ch = 0; ch < 2; ch++) memmove(gBtHist[ch], &gBtHist[ch][BT_IN_FRAMES], H * sizeof(float));
 }
 
-// A haptics-only report with 1 or 2 frames. counter counts frames, seq counts reports.
-static void
-BtBuildReport(uint8_t *rep, uint8_t seq, uint8_t counter, int frames)
+// One report with 1 or 2 frames: haptics only (0x32), or haptics + speaker (0x36 / 0x39).
+// counter counts frames, seq counts reports. *speaker: in = send speaker audio, out = false if
+// the encoder failed (the report is then haptics only). Returns the report's length.
+static int
+BtBuildReport(uint8_t *rep, uint8_t seq, uint8_t counter, int frames, bool *speaker)
 {
-	memset(rep, 0, BT_REPORT_LEN);
+	uint8_t hap[2][2 * BT_FRAMES];
+	uint8_t opus[2][BT_OPUS_BYTES];
+	for(int i = 0; i < frames; i++) {
+		BtBuildFrame(hap[i]);
+		if(*speaker && !BtEncodeSpeaker(opus[i])) *speaker = false;
+	}
 	const uint8_t bufLen = (uint8_t)gBtBufferLength.load(std::memory_order_relaxed);
-	rep[0] = 0x32;
-	rep[1] = (uint8_t)((seq & 0x0F) << 4);
-	rep[2] = 0x11 | 0x80; rep[3] = 4;            // packet 0x11, sized, 4 bytes
-	rep[4] = 0x66;                               // flags: two buffer-length bytes + counter (no mic)
-	rep[5] = bufLen; rep[6] = bufLen;
-	rep[7] = counter;
-	rep[8] = 0x12 | (frames == 2 ? 0x40 : 0) | 0x80;   // packet 0x12, sized, maybe two frames
-	rep[9] = 2 * BT_FRAMES;                      // 64: one frame's bytes even with two frames
-	for(int i = 0; i < frames; i++) BtBuildFrame(rep + 10 + i * 2 * BT_FRAMES);
-	uint32_t crc = BtCrc(rep, BT_REPORT_LEN - 4);
-	rep[BT_REPORT_LEN - 4] = crc & 0xFF;
-	rep[BT_REPORT_LEN - 3] = (crc >> 8) & 0xFF;
-	rep[BT_REPORT_LEN - 2] = (crc >> 16) & 0xFF;
-	rep[BT_REPORT_LEN - 1] = (crc >> 24) & 0xFF;
+	const uint8_t spkPacket = gBtSpeakerHeadset.load(std::memory_order_relaxed) ? 0x16 : 0x13;
+	int len;
+	if(!*speaker) {
+		len = BT_REPORT_LEN;
+		memset(rep, 0, len);
+		rep[0] = 0x32;
+		rep[1] = (uint8_t)((seq & 0x0F) << 4);
+		rep[2] = 0x11 | 0x80; rep[3] = 4;            // packet 0x11, sized, 4 bytes
+		rep[4] = 0x66;                               // flags: two buffer-length bytes + counter (no mic)
+		rep[5] = bufLen; rep[6] = bufLen;
+		rep[7] = counter;
+		rep[8] = 0x12 | (frames == 2 ? 0x40 : 0) | 0x80;   // packet 0x12, sized, maybe two frames
+		rep[9] = 2 * BT_FRAMES;                      // 64: one frame's bytes even with two frames
+		memcpy(rep + 10, hap, frames * 2 * BT_FRAMES);
+	} else if(frames == 1) {
+		len = BT_REPORT_LEN_SPK1;
+		memset(rep, 0, len);
+		rep[0] = 0x36;
+		rep[1] = (uint8_t)((seq & 0x0F) << 4);
+		rep[2] = 0x11 | 0x80; rep[3] = 7;            // packet 0x11, sized, 7 bytes
+		rep[4] = 0xFE;                               // flags: five buffer-length bytes + counter (no mic)
+		for(int i = 5; i <= 9; i++) rep[i] = bufLen;
+		rep[10] = counter;
+		rep[11] = 0x12 | 0x80;                       // haptics, one frame
+		rep[12] = 2 * BT_FRAMES;
+		memcpy(rep + 13, hap[0], 2 * BT_FRAMES);
+		rep[77] = spkPacket | 0x80;                  // speaker / headset, one frame
+		rep[78] = BT_OPUS_BYTES;
+		memcpy(rep + 79, opus[0], BT_OPUS_BYTES);
+	} else {
+		len = BT_REPORT_LEN_SPK2;
+		memset(rep, 0, len);
+		rep[0] = 0x39;
+		rep[1] = (uint8_t)((seq & 0x0F) << 4);
+		rep[2] = 0x11 | 0x80; rep[3] = 6;            // packet 0x11, sized, 6 bytes
+		rep[4] = 0x7E;                               // flags: four buffer-length bytes + counter (no mic)
+		for(int i = 5; i <= 8; i++) rep[i] = bufLen;
+		rep[9] = (uint8_t)(counter + 2);             // DS5Dongle counts this report first here
+		rep[10] = 0x12 | 0x40 | 0x80;                // haptics, two frames
+		rep[11] = 2 * BT_FRAMES;
+		memcpy(rep + 12, hap, 2 * 2 * BT_FRAMES);
+		rep[140] = spkPacket | 0x40 | 0x80;          // speaker / headset, two frames
+		rep[141] = BT_OPUS_BYTES;                    // one frame's bytes, as with haptics
+		memcpy(rep + 142, opus, 2 * BT_OPUS_BYTES);
+	}
+	uint32_t crc = BtCrc(rep, len - 4);
+	rep[len - 4] = crc & 0xFF;
+	rep[len - 3] = (crc >> 8) & 0xFF;
+	rep[len - 2] = (crc >> 16) & 0xFF;
+	rep[len - 1] = (crc >> 24) & 0xFF;
+	return len;
 }
 
 static void
@@ -886,15 +1093,29 @@ BtThreadFn()
 	using clock = std::chrono::steady_clock;
 	const auto frameTime = std::chrono::nanoseconds(1000000000LL * BT_FRAMES / BT_RATE);
 	auto next = clock::now();
-	uint8_t rep[BT_REPORT_LEN];
+	uint8_t rep[BT_REPORT_MAX];
 	uint8_t counter = 0, seq = 0;
 	int fails = 0;
+	bool spkBroken = false, spkWas = false;
 	while(gBtRun.load()) {
 		int frames = gBtTwoFrames.load(std::memory_order_relaxed) ? 2 : 1;
 		const auto period = frameTime * frames;
-		BtBuildReport(rep, seq++, counter, frames);
+		bool spk = gOpusEnc && !spkBroken && gBtSpeakerWanted.load(std::memory_order_relaxed);
+		if(spk && !spkWas) {   // (re)starting: a fresh encoder state, the resampler from silence
+			OpusEncoderCtl(gOpusEnc, OPUS_RESET_STATE_REQ);
+			memset(gBtSpkHist, 0, sizeof(gBtSpkHist));
+		}
+		spkWas = spk;
+		gBtSpeakerOk = spk;
+		int len = BtBuildReport(rep, seq++, counter, frames, &spk);
+		if(spkWas && !spk) {
+			spkBroken = true;
+			spkWas = false;
+			gBtSpeakerOk = false;   // calls go back to the normal speakers
+			DALOG("speaker: Opus encoding failed; the speaker is off on Bluetooth until the controller reconnects.");
+		}
 		counter += (uint8_t)frames;
-		if(HidWrite(gBtDev, rep, BT_REPORT_LEN) < 0) {
+		if(HidWrite(gBtDev, rep, len) < 0) {
 			if(++fails >= BT_MAX_FAILS) {
 				gBtFailed = true;   // the pad went away; CheckAlive() closes us
 				break;
@@ -938,6 +1159,11 @@ CloseBluetooth()
 	}
 	HidClose(gBtDev);
 	gBtDev = nullptr;
+	gBtSpeakerOk = false;
+	if(gOpusEnc) {
+		OpusEncoderDestroy(gOpusEnc);
+		gOpusEnc = nullptr;
+	}
 }
 
 static void
@@ -1008,7 +1234,12 @@ TryOpenBluetooth(const char *serial)
 	if(found > 1) DALOG("haptics: %d DualSense controllers on Bluetooth; using the one matching serial \"%s\"", found, serial ? serial : "?");
 	hidFree(list);
 
+	DALOG("haptics: using %s, %s", gDeviceName, gBtTwoFrames.load() ? "two frames per report (every 21.3 ms)" : "one frame per report (every 10.7 ms)");
 	BtInitTables();
+	// the speaker needs libopus; without it this stays haptics only (report 0x32)
+	gOpusEnc = LoadOpus() ? CreateOpusEncoder() : nullptr;
+	memset(gBtSpkHist, 0, sizeof(gBtSpkHist));
+	gBtSpeakerOk = gOpusEnc && gBtSpeakerWanted.load();
 	gBtFailed = false;
 	gBtRun = true;
 	gBtThread = new std::thread(BtThreadFn);
@@ -1018,13 +1249,26 @@ TryOpenBluetooth(const char *serial)
 		atexit(CloseBluetoothAtExit);   // any exit path: stop the sender before SDL goes away
 	}
 	gWarnedMissing = false;
-	DALOG("haptics: using %s, %s", gDeviceName, gBtTwoFrames.load() ? "two frames per report (every 21.3 ms)" : "one frame per report (every 10.7 ms)");
 	return true;
 }
 
 void SetBluetoothLevel(float v) { gBtLevel = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
 void SetBluetoothBufferLength(int v) { gBtBufferLength = v < 16 ? 16 : v > 128 ? 128 : v; }
 void SetBluetoothTwoFrames(bool on) { gBtTwoFrames = on; }
+
+void
+SetBluetoothSpeaker(bool on, bool headset)
+{
+	gBtSpeakerWanted = on;
+	gBtSpeakerHeadset = headset;
+	if(!on) gBtSpeakerOk = false;   // at once: the sender only notices at its next report
+}
+
+bool
+BluetoothSpeakerReady()
+{
+	return gBtDev != nullptr && gBtSpeakerOk.load();
+}
 
 bool
 IsBluetooth()

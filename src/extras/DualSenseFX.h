@@ -330,7 +330,7 @@ enum Preview
 };
 void StartPreview(Preview p);   // plays a one-shot animation for a few seconds
 bool IsActive();                // SDL loaded and a PS5 pad open with working effects
-bool IsBluetooth();             // the open pad is on Bluetooth (no audio haptics / speaker)
+bool IsBluetooth();             // the open pad is on Bluetooth (haptics as 0x32; speaker with libopus)
 void RestoreDefaults();         // every saved setting back to its default (then SettingsChanged)
 const char *WeaponClassName(int wc);
 
