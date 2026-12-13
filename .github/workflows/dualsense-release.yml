@@ -27,6 +27,7 @@ permissions:
 env:
   REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
   SDL3_VERSION: '3.4.2'   # the version tested on Windows; built from source for Linux
+  OPUS_VERSION: '1.6.1'   # libopus for the Bluetooth speaker (dlopen'ed); built from source for Linux + Windows
   GLFW_WIN_VERSION: '3.4'
   PREMAKE_VERSION: '5.0.0-beta8'   # premake 5.0.0 stable can't read premake5.lua
 
@@ -59,6 +60,14 @@ jobs:
           cmake --build sdl3-build -j"$(nproc)"
           ls -l sdl3-build/libSDL3.so*
 
+      - name: Build libopus ${{ env.OPUS_VERSION }}
+        run: |
+          git clone --depth 1 --branch "v$OPUS_VERSION" https://github.com/xiph/opus.git opus-src
+          cmake -S opus-src -B opus-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
+          cmake --build opus-build -j"$(nproc)"
+          ls -l opus-build/libopus.so*
+
       - name: Build premake ${{ env.PREMAKE_VERSION }}
         # the repo's premake5Linux (and the official beta8 binary) need glibc 2.38; Ubuntu 22.04 has 2.35
         run: |
@@ -82,7 +91,9 @@ jobs:
           cp -r gamefiles/. "$D/"
           cp bin/linux-amd64-librw_gl3_glfw-oal/Release/reVC "$D/"
           cp -L sdl3-build/libSDL3.so.0 "$D/lib/"
-          # SDL is dlopen'ed by the game; RUNPATH makes it find the bundled copy first
+          cp -L opus-build/libopus.so.0 "$D/lib/"
+          cp opus-src/COPYING "$D/lib/LICENSE-opus.txt"   # BSD: the notice goes with the binary
+          # SDL and libopus are dlopen'ed by the game; RUNPATH makes it find the bundled copies first
           patchelf --set-rpath '$ORIGIN/lib' "$D/reVC"
           cp docs/RELEASE-README.txt "$D/README-DualSense.txt"
           echo "--- reVC needs:"; ldd "$D/reVC" | grep -E "glfw|openal|mpg123|not found" || true
@@ -117,6 +128,18 @@ jobs:
           Get-ChildItem -Recurse sdl3 -Filter SDL3.dll | Select-Object -First 1 | Copy-Item -Destination SDL3.dll
           Get-Item SDL3.dll
 
+      - name: Build libopus ${{ env.OPUS_VERSION }}
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "v$env:OPUS_VERSION" https://github.com/xiph/opus.git opus-src
+          cmake -S opus-src -B opus-build -G "Visual Studio 17 2022" -A x64 -DBUILD_SHARED_LIBS=ON `
+            -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build opus-build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Recurse opus-build -Filter opus.dll | Select-Object -First 1 | Copy-Item -Destination opus.dll
+          Get-Item opus.dll
+
       - name: Build reVC
         shell: pwsh
         run: |
@@ -134,6 +157,8 @@ jobs:
           Copy-Item -Recurse gamefiles/* $d
           Copy-Item bin/win-amd64-librw_gl3_glfw-oal/Release/reVC.exe $d
           Copy-Item SDL3.dll $d
+          Copy-Item opus.dll $d
+          Copy-Item opus-src/COPYING "$d/LICENSE-opus.txt"   # BSD: the notice goes with the binary
           Copy-Item vendor/openal-soft/dist/Win64/OpenAL32.dll $d
           Copy-Item vendor/mpg123/dist/Win64/libmpg123-0.dll $d
           Copy-Item docs/RELEASE-README.txt "$d/README-DualSense.txt"
@@ -157,7 +182,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install glfw openal-soft mpg123 sdl3
+          brew install glfw openal-soft mpg123 sdl3 opus
           mkdir -p premake
           curl -fL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_VERSION/premake-$PREMAKE_VERSION-macosx.tar.gz"
           tar -xzf premake.tar.gz -C premake
@@ -177,8 +202,9 @@ jobs:
           FW="$APP/Contents/Frameworks"
           mkdir -p "$FW" "$APP/Contents/Resources/gamefiles"
           rsync -a gamefiles/ "$APP/Contents/Resources/gamefiles/"
-          # SDL3 is dlopen'ed (not linked), so premake doesn't bundle it; the game looks in Frameworks first
+          # SDL3 and libopus are dlopen'ed (not linked), so premake doesn't bundle them; the game looks in Frameworks first
           cp -f "$(brew --prefix sdl3)/lib/libSDL3.0.dylib" "$FW/"
+          cp -f "$(brew --prefix opus)/lib/libopus.0.dylib" "$FW/"
           chmod u+w "$FW"/*.dylib
           # every bundled dylib gets an @rpath ID instead of its Homebrew path
           for f in "$FW"/*.dylib; do install_name_tool -id "@rpath/$(basename "$f")" "$f"; done
@@ -206,6 +232,7 @@ jobs:
           mkdir -p "dist/$NAME"
           ditto bin/macosx-arm64-librw_gl3_glfw-oal/Release/reVC.app "dist/$NAME/reVC.app"
           cp docs/RELEASE-README.txt "dist/$NAME/README-DualSense.txt"
+          cp "$(brew --prefix opus)/COPYING" "dist/$NAME/LICENSE-opus.txt"   # BSD: the notice goes with the binary
           ditto -c -k --sequesterRsrc "dist/$NAME" "dist/$NAME.zip"
           ls -l dist
 
