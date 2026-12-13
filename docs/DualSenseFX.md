@@ -5,10 +5,10 @@ player LEDs, adaptive triggers, rumble, HD haptics, the built-in speaker, gyro a
 and the touchpad, plus modern pad controls and a few camera and menu improvements.
 
 It runs on **Linux**, **Windows 10/11** and **macOS** (tested on Apple Silicon). With the
-DualSense on **USB** you get everything. On **Bluetooth** you get everything except the
-speaker: lightbar, player LEDs, adaptive triggers, gyro, touchpad, and HD haptics (with
-SDL3). Bluetooth haptics feel a bit coarser than over USB, and phone calls stay on your
-computer's speakers.
+DualSense on **USB** you get everything. On **Bluetooth** you get everything too (with
+SDL3): lightbar, player LEDs, adaptive triggers, gyro, touchpad, HD haptics, and the
+speaker (which also needs libopus, included in the downloads). Bluetooth haptics feel a
+bit coarser than over USB.
 
 Nothing here touches your save games. Without a DualSense, or without SDL, the game
 runs exactly like stock reVC.
@@ -86,6 +86,7 @@ rumble automatically.
 - **Over Bluetooth** the same effects are sent in the controller's Bluetooth haptics
   format (3 kHz, 8-bit, the format the PS5 uses). Smooth effects feel like USB, sharp ones
   a bit harder. "Bluetooth haptics level %" in the debug menu sets their strength (100 % = as on USB).
+  The speaker sound goes along in the same reports, compressed with Opus as the PS5 does.
 - **Gunshots:** a per-weapon "kick" waveform, panned toward the hand that fired.
   Automatic weapons keep a light buzz under the individual shots.
 - **Fighting:** punches, kicks and melee weapons, with strength that follows the
@@ -172,7 +173,10 @@ These work with any controller, not just a DualSense.
 ## Requirements
 
 - A copy of GTA Vice City (the game data).
-- A DualSense controller, on USB for haptics and the speaker.
+- A DualSense controller, on USB or Bluetooth.
+- For the speaker over Bluetooth: libopus. The downloads include it. When building
+  yourself, install it (Linux: `libopus0`, usually already there; macOS: `brew install opus`;
+  Windows: put `opus.dll` next to `reVC.exe`).
 - **SDL3** (or SDL2 2.0.16 or newer) available at runtime. reVC loads it by itself and
   doesn't link against it. GLFW still reads the controller input.
 
@@ -331,6 +335,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
 |---|---|
 | `REVC_DUALSENSE_DEBUG=1` | More detailed `[DualSenseFX]` log |
 | `REVC_SDL_LIB=/path/to/libSDL3.so` | Use this SDL library instead of searching for one |
+| `REVC_OPUS_LIB=/path/to/libopus.so.0` | Use this libopus (Bluetooth speaker) instead of searching for one |
 | `REVC_DUALSENSE_AUDIO=<text>` | Pick the haptics audio device whose name contains this text |
 | `REVC_DUALSENSE_AUDIO_DRIVER=<name>` | SDL audio driver for the controller (Linux default: `alsa`) |
 | `REVC_DUALSENSE_AUDIO_FRAMES=<64..8192>` | Audio buffer size for haptics (default 512, about 11 ms) |
@@ -349,7 +354,7 @@ shows the build's git hash.
 | Plain rumble instead of HD haptics | Haptics need USB. Check that the log says `haptics: using "…" (4 ch, 48000 Hz)`. With 2 channels, see your platform's setup above. |
 | Linux: "device busy" | Set the DualSense card profile in PipeWire to "Off". |
 | Linux: ALSA underrun messages | Raise `REVC_DUALSENSE_AUDIO_FRAMES`, e.g. to 1024. |
-| Phone calls still come from the PC | "Calls on controller" must be on, and haptics must be active (USB). |
+| Phone calls still come from the PC | "Calls on controller" must be on, and haptics must be active. Over Bluetooth the log should also say `speaker: Opus encoder ready`; if it says `libopus not found`, install libopus or point `REVC_OPUS_LIB` at it. |
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
@@ -368,7 +373,8 @@ shows the build's git hash.
     runtime, merges all effects into one controller state, and sends it at about
     30 Hz.
   - `src/extras/DualSenseAudio.*`: the haptics synthesiser and the speaker output on
-    the controller's 4-channel USB audio device (channels 1–2 speaker, 3–4 actuators).
+    the controller's 4-channel USB audio device (channels 1–2 speaker, 3–4 actuators), or
+    over Bluetooth as HID reports (0x32 haptics only; 0x36/0x39 haptics + Opus speaker).
   - `src/extras/DualSenseGame.*`: the game glue. It collects facts each frame, handles
     `reVC.ini`, and builds the debug menu pages and this page in the game menu.
   - The game hooks are one line each, in `PedFight.cpp`, `Explosion.cpp`, `DMAudio.cpp`,

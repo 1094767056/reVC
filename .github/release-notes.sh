@@ -30,7 +30,7 @@ if ! printf '%s\n' "$ASSETS" | grep -qF -- "-macos-arm64"; then
 fi
 cat <<EOF
 
-Everything works with the DualSense on a USB cable. Over Bluetooth everything works except the controller speaker; HD haptics there feel a bit coarser than on USB.
+Everything works with the DualSense on a USB cable or over Bluetooth, HD haptics and the speaker included. HD haptics over Bluetooth feel a bit coarser than on USB.
 
 Built on [reVC](https://github.com/mrxenginner/reVC) by the re3 team, from mrxenginner's fork.
 EOF
