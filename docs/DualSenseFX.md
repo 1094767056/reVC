@@ -115,6 +115,14 @@ rumble automatically.
   mid-call, the call carries on through your speakers.
 - **Phone and pager ringing** also comes from the controller, and the controller
   vibrates in time with the ring.
+- **Pickups** (weapons, health, armour, money, the hidden packages) and **your own
+  reload** play from the controller too. These are the game's own sounds, just moved.
+- **Police scanner:** the game's police radio (the dispatch calls when you're wanted, and
+  in police vehicles) plays from the controller, crackle included. It has its own
+  switch, so you can keep the other sounds on the controller and the scanner on your
+  speakers.
+- All of these follow the game's sound effects volume, and "Speaker volume" sets the
+  controller's level. Whatever the controller doesn't play stays on your speakers.
 
 ### Gyro aiming
 
@@ -283,7 +291,8 @@ make -j$(sysctl -n hw.ncpu) config=release_macosx-arm64-librw_gl3_glfw-oal
 | Rumble | Off, 25–200 % | Strength of all rumble: weapons, vehicles, the game's shake |
 | Haptics | Off, 25–200 % | HD haptics over USB and their volume. Plays a sample when you change it. |
 | Engine buzz | Off, 10–100 % | The engine feel in vehicles. Default 50 %. Needs haptics on. |
-| Calls on controller | On / Off | Phone calls and ringing on the controller speaker |
+| Sounds on controller | On / Off | Phone calls, ringing, pickups and your reload on the controller speaker |
+| Police scanner on controller | On / Off | The game's police radio on the controller speaker |
 | Speaker volume | 25–200 % | Volume of the controller speaker. Plays a beep when you change it. |
 | Gyro aiming | Off / Scopes / On foot | Where turning the controller aims (see above) |
 | Gyro sensitivity | 25–400 % | 100 % = the view turns as far as the controller |
@@ -320,7 +329,7 @@ Everything is stored in `reVC.ini` next to the game (on macOS:
   `ClubLights`, `ResprayFlash`, `Triggers`, `TriggerStrength`, `Rumble`, `RumbleStrength`,
   `VehicleTriggers`, `VehicleRumble`, `GameShake`, `FireAtClick`, `ClickOffset`,
   `Haptics`, `HapticsVolume`, `HapticRumble`, `EngineBuzz`, `EngineStrength`,
-  `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone`, `RingBuzz`, `SpeakerVolume`,
+  `DamageBuzz`, `MenuBuzz`, `PickupBuzz`, `SpeakerPhone` (Sounds on controller), `PoliceScanner`, `RingBuzz`, `SpeakerVolume`,
   `GyroAim` (0 off, 1 scopes, 2 on foot), `GyroSensitivity`, `GyroInvertX`,
   `GyroInvertY`, `TouchpadMap`, `PadInput` (0 auto: SDL on Bluetooth, 1 SDL, 2 GLFW), `BluetoothHapticsGain`
 - **`[PadTuning]`:** `LookSensitivity`, `AimSensitivity`, `LookCurve`, `RightDeadzone`,
@@ -354,7 +363,7 @@ shows the build's git hash.
 | Plain rumble instead of HD haptics | Haptics need USB. Check that the log says `haptics: using "…" (4 ch, 48000 Hz)`. With 2 channels, see your platform's setup above. |
 | Linux: "device busy" | Set the DualSense card profile in PipeWire to "Off". |
 | Linux: ALSA underrun messages | Raise `REVC_DUALSENSE_AUDIO_FRAMES`, e.g. to 1024. |
-| Phone calls still come from the PC | "Calls on controller" must be on, and haptics must be active. Over Bluetooth the log should also say `speaker: Opus encoder ready`; if it says `libopus not found`, install libopus or point `REVC_OPUS_LIB` at it. |
+| Calls or other sounds still come from the PC | "Sounds on controller" (or "Police scanner on controller") must be on, and haptics must be active. Over Bluetooth the log should also say `speaker: Opus encoder ready`; if it says `libopus not found`, install libopus or point `REVC_OPUS_LIB` at it. |
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |

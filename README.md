@@ -24,7 +24,7 @@ OpenAL builds, controller on USB):
   direction, damage, an engine feel for each vehicle type (yes, the Freeway rumbles like
   a V-twin), menu and pickup ticks. It falls back to classic rumble when haptics aren't
   available.
-* **Phone calls and ringing** on the controller's speaker.
+* **The controller speaker:** phone calls and ringing, pickups, your reload, and (with its own switch) the police scanner. All of them are the game's own sounds.
 * **USB or Bluetooth:** everything works on both, HD haptics and the speaker included.
 * **Gyro aiming** in scopes (optionally on foot too), and the **touchpad opens the map**:
   drag to pan it, pinch to zoom.
