@@ -1130,12 +1130,26 @@ static void
 BtThreadFn()
 {
 	using clock = std::chrono::steady_clock;
+	typedef std::chrono::duration<double, std::milli> ms;
+#ifdef _WIN32
+	// Windows: the sender must not wait behind the game's own threads (SDL gives its audio
+	// threads the same priority). SDL_THREAD_PRIORITY_TIME_CRITICAL = 3.
+	typedef bool (*PFN_SetCurrentThreadPriority)(int);
+	if(PFN_SetCurrentThreadPriority setPrio = (PFN_SetCurrentThreadPriority)detail::SdlSym("SDL_SetCurrentThreadPriority"))
+		if(!setPrio(3)) DALOG("bluetooth: couldn't raise the sender's priority (%s)", detail::SdlError());
+#endif
 	const auto frameTime = std::chrono::nanoseconds(1000000000LL * BT_FRAMES / BT_RATE);
 	auto next = clock::now();
 	uint8_t rep[BT_REPORT_MAX];
 	uint8_t counter = 0, seq = 0;
 	int fails = 0;
 	bool spkBroken = false, spkWas = false;
+	// timing report: every 10 s when something went wrong (always with REVC_DUALSENSE_DEBUG=1)
+	const char *dbg = getenv("REVC_DUALSENSE_DEBUG");
+	const bool verbose = dbg && *dbg && *dbg != '0';
+	auto statStart = clock::now();
+	int stReports = 0, stSlow = 0, stLate = 0, stResync = 0, stFailed = 0;
+	double stWriteSum = 0.0, stWriteMax = 0.0, stLateMax = 0.0;
 	while(gBtRun.load()) {
 		int frames = gBtTwoFrames.load(std::memory_order_relaxed) ? 2 : 1;
 		const auto period = frameTime * frames;
@@ -1154,7 +1168,15 @@ BtThreadFn()
 			DALOG("speaker: Opus encoding failed; the speaker is off on Bluetooth until the controller reconnects.");
 		}
 		counter += (uint8_t)frames;
-		if(HidWrite(gBtDev, rep, len) < 0) {
+		auto w0 = clock::now();
+		int wr = HidWrite(gBtDev, rep, len);
+		double writeMs = ms(clock::now() - w0).count();
+		stReports++;
+		stWriteSum += writeMs;
+		if(writeMs > stWriteMax) stWriteMax = writeMs;
+		if(writeMs > ms(period).count()) stSlow++;
+		if(wr < 0) {
+			stFailed++;
 			if(++fails >= BT_MAX_FAILS) {
 				gBtFailed = true;   // the pad went away; CheckAlive() closes us
 				break;
@@ -1163,7 +1185,22 @@ BtThreadFn()
 			fails = 0;
 		next += period;
 		auto now = clock::now();
-		if(now - next > period * 4) next = now;   // fell far behind (a hitch): don't burst to catch up
+		if(now > next) {   // behind schedule: the next report goes out at once
+			double lateMs = ms(now - next).count();
+			if(lateMs > ms(period).count() * 0.5) stLate++;
+			if(lateMs > stLateMax) stLateMax = lateMs;
+		}
+		if(now - next > period * 4) { next = now; stResync++; }   // fell far behind (a hitch): don't burst to catch up
+		if(now - statStart >= std::chrono::seconds(10)) {
+			if(verbose || stSlow || stResync || stFailed || stLate > stReports / 50)
+				DALOG("bluetooth: %d reports in 10 s; write %.1f ms avg, %.1f ms max; %d writes longer than a report (%.1f ms), "
+				      "%d late by over half a report (worst %.1f ms), %d resyncs, %d failed",
+				      stReports, stReports ? stWriteSum / stReports : 0.0, stWriteMax, stSlow, ms(period).count(),
+				      stLate, stLateMax, stResync, stFailed);
+			statStart = now;
+			stReports = stSlow = stLate = stResync = stFailed = 0;
+			stWriteSum = stWriteMax = stLateMax = 0.0;
+		}
 		if(next > now) {
 			if(DelayPrecise)
 				DelayPrecise((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count());

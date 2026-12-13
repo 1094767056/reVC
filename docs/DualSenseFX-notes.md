@@ -405,6 +405,16 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Radio stations stay on the PC (decided):** police vehicles also have a car-radio station of police chatter (`STREAMED_SOUND_RADIO_POLICE`, `AUDIO\POLICE.MP3`), and Kaufman cabs get a taxi dispatch station (`STREAMED_SOUND_RADIO_TAXI`, once `bPlayerHasMetDebbieHarry`). Both are radio stations on the music stream (music volume, with quiet gaps), not the scanner channel, so they're left as they are. The scanner channel itself only talks with a wanted level (`ReportCrime` and the "last seen" reports need one).
 - **Not ours:** "THIS SHOULDN@T HAPPEN TOO OFTEN" in the console is the original game's debug line in `CPed::WanderPath()` (a pedestrian without a next path node goes idle).
 
+## Windows over Bluetooth (13 Dec 2026)
+
+- **Pairing:** Windows found nothing, not even a mouse: the "Bluetooth Support Service" was disabled (Settings still said Bluetooth on). Adapter: UGREEN BT 6.0 (Barrot chipset), fine on Linux. Dual boot with one adapter: the pad keeps one pairing key, so the last OS to pair wins (sharing the key between Windows and Linux is possible later).
+- **R2 didn't fire on foot** (it drove fine): the Windows game folder's controls file had nothing bound to Fire. Bound to JOY 6, it works. Not a code issue; troubleshooting line added.
+- **First run after re-pairing:** lightbar stayed blue (no effects); after a restart everything works. Probably Windows still installing the new HID device when the game opened it. Watch for it again.
+- **Speaker audio stutters a little over Bluetooth on Windows** (Linux and Mac are clean). Likely uneven `SDL_hid_write` completion on Windows' Bluetooth HID stack, so reports arrive late and the pad's buffer runs dry. Changes:
+  - The sender logs a timing report every 10 s when writes were slow (longer than one report period), reports went out over half a period late, it had to resync, or writes failed (with `REVC_DUALSENSE_DEBUG=1`, always): `bluetooth: N reports in 10 s; write avg/max; slow; late (worst); resyncs; failed`. Offline check with a fake HID that takes 40 ms every 25th write: reported exactly, and the catch-up kept 470 reports per 10 s.
+  - Windows only: the sender thread asks SDL for `SDL_THREAD_PRIORITY_TIME_CRITICAL`, like SDL's own audio threads.
+  - First thing to try without a rebuild: debug "Bluetooth haptics buffer" 96 or 128 (default 48), the pad's own audio buffer.
+
 ## Phase 4 plan (agreed)
 
 The goal is HD haptics through the controller's voice-coil actuators, plus selected sounds through the controller speaker.

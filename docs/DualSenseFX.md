@@ -366,6 +366,8 @@ shows the build's git hash.
 | Calls or other sounds still come from the PC | "Sounds on controller" (or "Police scanner on controller") must be on, and haptics must be active. Over Bluetooth the log should also say `speaker: Opus encoder ready`; if it says `libopus not found`, install libopus or point `REVC_OPUS_LIB` at it. |
 | macOS: camera looks at the sky | Copy the updated `gamefiles/gamecontrollerdb.txt` into the game folder. |
 | Xbox button prompts | Options → Controls → Controller type → DualSense |
+| R2 drives but doesn't fire on foot | A controls file from an older setup has nothing on Fire. Options → Controls → controller setup: put Fire on R2 (JOY 6). |
+| Bluetooth: the speaker or haptics stutter (seen on Windows) | Debug menu → DualSense → raise "Bluetooth haptics buffer" (try 96 or 128). The log's `bluetooth:` lines show late or slow reports. |
 | Engine buzz too strong or weak | Options → Controls → DualSense → Engine buzz |
 | Bluetooth: haptics feel like plain rumble | The log should say `haptics: using Bluetooth haptics (3000 Hz)`. That needs SDL3. Without it, effects fall back to classic rumble. |
 | Bluetooth: lightbar works but buttons don't | Effects switch the controller to its full Bluetooth mode, which only SDL can read, so reVC then takes buttons and sticks from SDL. The log should say `controller input: SDL (Bluetooth)`. If it doesn't, set debug menu → DualSense → "Buttons & sticks from" to SDL. |
