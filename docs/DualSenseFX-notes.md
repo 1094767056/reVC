@@ -1,6 +1,6 @@
 # DualSenseFX for reVC: handoff notes
 
-Status as of 13 Dec 2026: all features (lightbar, LEDs, adaptive triggers, rumble, HD haptics and the pad speaker over USB audio, pad controls) are done and tested in game on **Linux** (ThinkStation, SDL 3.4.2), **Windows 10** (GL3 + GLFW + OpenAL) and **macOS** (Mac mini M4, SDL 3.4.22), with the DualSense on USB. Over Bluetooth, input and HD haptics are tested on macOS and Linux; the Bluetooth speaker is new and untested (see the last sections). The phase sections below are the history, oldest first; Phase 7 is Windows and Phase 8 is macOS.
+Status as of 13 Dec 2026: all features (lightbar, LEDs, adaptive triggers, rumble, HD haptics and the pad speaker over USB audio, pad controls) are done and tested in game on **Linux** (ThinkStation, SDL 3.4.2), **Windows 10** (GL3 + GLFW + OpenAL) and **macOS** (Mac mini M4, SDL 3.4.22), with the DualSense on USB. Over Bluetooth, input and HD haptics are tested on macOS and Linux, and the speaker on Linux (see the last sections). The phase sections below are the history, oldest first; Phase 7 is Windows and Phase 8 is macOS.
 
 ## Goals and ground rules
 
@@ -374,7 +374,7 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Hardware (Mac, 13 Dec):** the fix works ("we are going places"). One difference left: the engine buzz at 50 % on USB feels like 130 % on Bluetooth, so on Bluetooth the engine layer comes out weaker than the rest. Not changed yet.
 - **Speaker over Bluetooth is Opus**, per DS5Dongle: report 0x36 (398 bytes, one haptics frame + one speaker frame) or 0x39 (547 bytes, two of each). Speaker sub-packet 0x13 (0x16 for the headset jack), 200 bytes per frame: Opus CELT, 48 kHz stereo, 10 ms (480 frames), CBR 160 kbit/s, complexity 0. The 0x11 block grows to 7 value bytes. So phone calls on the pad over Bluetooth are possible in software, but need libopus (bundled or loaded at runtime).
 
-## Speaker over Bluetooth (13 Dec 2026, not yet tested on hardware)
+## Speaker over Bluetooth (13 Dec 2026)
 
 - **Linux over Bluetooth** (ThinkStation, USB dongle, build a3b12b12): works.
 - **What it does:** with libopus found and "Calls on controller" on, the Bluetooth sender switches from report 0x32 to DS5Dongle's speaker reports: **0x39** (547 bytes, two haptics + two speaker frames every 21.3 ms, the default) or **0x36** (398 bytes, one of each every 10.7 ms, with "2 frames/report" off). Layout exactly as DS5Dongle's `audio_send_double` / `audio_send_single` (see the comment block in `DualSenseAudio.cpp`): sub-packet 0x11 with flags 0x7E (4 buffer-length bytes + counter) or 0xFE (5 + counter), and for 0x39 the counter is written *after* adding the report's two frames, as DS5Dongle does. Speaker sub-packet 0x13, or 0x16 (headset jack) when the debug "speaker path" is one of the headphone paths. No mic bit.
@@ -386,7 +386,7 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Releases:** the workflow builds libopus 1.6.1 from source for Linux (`lib/libopus.so.0`, found through the RUNPATH) and Windows (`opus.dll`), and bundles Homebrew's `libopus.0.dylib` in the Mac app. Each package gets `LICENSE-opus.txt` (BSD).
 - **Offline test** (fake SDL3 HID, real module, real libopus decoder; libopus 1.4, 1.6.1 and master; one and two frames): report sizes and every header byte as DS5Dongle, CRC, seq and counter continuous through the 0x39 → 0x32 switch; TOC 0xF4 in every frame; a 1 kHz tone fed at 32 kHz decodes at exactly 1066.7 Hz at 48 kHz (= 1000 Hz when played at the pad's pace), level 0.48 of 0.48, noise + distortion 31–36 dB below (CELT at complexity 0); silence after the call decodes as silence; switching the setting off sends 0x32 from the next report. Builds with `DUALSENSE_FX` on and off.
 - **Side note:** `SpeakerFeed`'s linear resampler steps a `float` position, so one very long feed (tens of thousands of frames in one call) drifts by about 0.1 %. The game feeds small chunks, where it doesn't matter.
-- **To test:** a phone call and the ringing over Bluetooth (Linux, Mac), the "Speaker volume" beep, and whether the haptics still feel the same with speaker reports.
+- **Hardware (Linux, 13 Dec):** phone calls, ringing and the volume beep come from the pad over Bluetooth, haptics unchanged: "absolute perfection". Released in **v1.2**. Still to try: Mac and Windows over Bluetooth.
 
 ## Phase 4 plan (agreed)
 

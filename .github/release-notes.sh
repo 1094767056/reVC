@@ -22,7 +22,7 @@ reVC with full PS5 DualSense support: lightbar, player LEDs, adaptive triggers, 
 | Download | System |
 |---|---|
 EOF
-row "-linux-x64" "Linux x64 (needs GLFW, OpenAL and mpg123 from your distribution; SDL3 is included)"
+row "-linux-x64" "Linux x64 (needs GLFW, OpenAL and mpg123 from your distribution; SDL3 and libopus are included)"
 row "-windows-x64" "Windows 10/11 x64"
 row "-macos-arm64" "macOS 15+ on Apple Silicon (not signed by Apple: right-click → Open the first time)"
 if ! printf '%s\n' "$ASSETS" | grep -qF -- "-macos-arm64"; then
