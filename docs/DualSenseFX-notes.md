@@ -388,7 +388,7 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Side note:** `SpeakerFeed`'s linear resampler steps a `float` position, so one very long feed (tens of thousands of frames in one call) drifts by about 0.1 %. The game feeds small chunks, where it doesn't matter.
 - **Hardware (Linux, 13 Dec):** phone calls, ringing and the volume beep come from the pad over Bluetooth, haptics unchanged: "absolute perfection". Released in **v1.2**. Still to try: Mac and Windows over Bluetooth.
 
-## v1.3: game sounds and the police scanner on the speaker (13 Dec 2026, not yet tested on hardware)
+## v1.3: game sounds and the police scanner on the speaker (13 Dec 2026)
 
 - **Agreed:** only the game's own sounds, moved; nothing new. The police radio gets its own menu switch ("Police scanner on controller", ini `PoliceScanner`, default on), because some players may find it intrusive. Everything else shares the calls switch, renamed **"Sounds on controller"** (ini key still `SpeakerPhone`, so old ini files keep their choice).
 - **What moves:**
@@ -401,7 +401,9 @@ New file, so re-run `./premake5 --with-librw gmake2` before `make`.
 - **Mixer (`DualSenseAudio`):** up to 12 short-sound voices, keyed by the game's channel (a new sound on a channel replaces its voice; else a free voice; else the oldest), resampled to 48 kHz on the game thread, mixed into the speaker channel on top of the routed call, then "Speaker volume". Stop = 5 ms fade. Same path over USB and Bluetooth.
 - **Menu:** Options → Controls → DualSense now has "Sounds on controller" and "Police scanner on controller" (both play the test beep when turned on). "Speaker volume" greys out only when both are off. Bluetooth sends speaker reports while either is on. Debug menu: "Sounds on pad speaker (calls, pickups, reload)", "Police scanner on pad speaker".
 - **Offline test** `tools/bt-speaker-test/sfx_mix_test.cpp` (mixer, no device): one-shot pitch, level and length exact (22.05 kHz source), silence after; loop holds until stopped, live gain change, 5 ms fade; the same channel replaces its sound (radio words); a stereo pair at 0.5 + 0.5 = one full sound; 20 sounds on 12 voices; speaker volume applies. The game side builds with `DUALSENSE_FX` on and off; it needs the game to test.
-- **To test:** pickups (weapon, health, armour, money, a hidden package), reload, the scanner with a wanted level and in a police car (words in a row, crackle under them), both switches on/off mid-sound (the sound must come back on the PC), SFX volume slider, pausing, USB and Bluetooth.
+- **Hardware (Linux, 13 Dec):** pickups, reload, the scanner and both switches work as described.
+- **Radio stations stay on the PC (decided):** police vehicles also have a car-radio station of police chatter (`STREAMED_SOUND_RADIO_POLICE`, `AUDIO\POLICE.MP3`), and Kaufman cabs get a taxi dispatch station (`STREAMED_SOUND_RADIO_TAXI`, once `bPlayerHasMetDebbieHarry`). Both are radio stations on the music stream (music volume, with quiet gaps), not the scanner channel, so they're left as they are. The scanner channel itself only talks with a wanted level (`ReportCrime` and the "last seen" reports need one).
+- **Not ours:** "THIS SHOULDN@T HAPPEN TOO OFTEN" in the console is the original game's debug line in `CPed::WanderPath()` (a pedestrian without a next path node goes idle).
 
 ## Phase 4 plan (agreed)
 
